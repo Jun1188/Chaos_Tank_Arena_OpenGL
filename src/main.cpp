@@ -137,7 +137,11 @@ void updateFrameEffects(float rawDt)
             kind = render::FxKind::Explosion;
             runtime.dynamicLights.SpawnExplosion(event.position);
             break;
-        case shared::FXKind::Landing: kind = render::FxKind::Dust; break;
+        case shared::FXKind::Landing:
+            kind = render::FxKind::Dust;
+            if (event.sourceId == runtime.scene.player().id())
+                runtime.cameraKick = std::max(runtime.cameraKick, 1.1f);
+            break;
         case shared::FXKind::Impact: break;
         }
         particles.EmitBurst({kind, event.position, event.direction, event.scale});
@@ -271,6 +275,7 @@ void Application::OnKeyEvent(int key, int action, int mods)
     {
         game::runCp01UnitChecks();
         game::runCp02UnitChecks();
+        game::runCp04UnitChecks();
         return;
     }
 

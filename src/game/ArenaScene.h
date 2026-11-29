@@ -140,8 +140,10 @@ private:
     EntityId nextEntityId_{1};
     std::uint32_t totalTargetHits_{0};
     bool debugOverlay_{true};
+    friend void runCp04UnitChecks();
 };
 
 void runCp01UnitChecks();
 void runCp02UnitChecks();
+void runCp04UnitChecks();
 } // namespace game

@@ -77,7 +77,6 @@ void appendTankPreview(
     const TankPose& pose,
     const glm::vec3& baseColor,
     bool drawDebug,
-    bool drawAimRay,
     bool isPlayer,
     bool isZoomTarget,
     bool selectedHighlight,
@@ -121,14 +120,6 @@ void appendTankPreview(
     frame.lines.push_back({hinge - glm::vec3{h, 0.0f, 0.0f}, hinge + glm::vec3{h, 0.0f, 0.0f}, hingeColor});
     frame.lines.push_back({hinge - glm::vec3{0.0f, h, 0.0f}, hinge + glm::vec3{0.0f, h, 0.0f}, hingeColor});
     frame.lines.push_back({hinge - glm::vec3{0.0f, 0.0f, h}, hinge + glm::vec3{0.0f, 0.0f, h}, hingeColor});
-
-    if (drawAimRay)
-    {
-        frame.lines.push_back({
-            pose.muzzleOrigin,
-            pose.muzzleOrigin + pose.muzzleForward * 24.0f,
-            glm::vec3{0.20f, 0.95f, 0.95f}});
-    }
 }
 } // namespace
 
@@ -608,7 +599,21 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
         kFloorHalfWidth - 2.0f);
 
     if (wasAirborne && !player_.isAirborne() && descentSpeed > 7.5f)
-        effects_.push_back({shared::FXKind::Landing, player_.position(), {0, 1, 0}, 1.4f, player_.id()});
+    {
+        const glm::vec3 slamOrigin = player_.position();
+        effects_.push_back({shared::FXKind::Landing, slamOrigin, {0, 1, 0}, 1.4f, player_.id()});
+        explosionBursts_.push_back({slamOrigin, 0.0f, 0.28f});
+
+        const float slamScale = std::clamp((descentSpeed - 7.5f) / 8.0f, 0.35f, 1.0f);
+        if (const float propDist = glm::distance(barricade_.pos, slamOrigin); propDist < 7.5f)
+            barricade_.applyHitImpulse(slamOrigin, (barricade_.pos - slamOrigin) + glm::vec3{0.0f, 0.8f * slamScale, 0.0f});
+        for (EnemyEntity& enemy : enemies_)
+        {
+            const float dist = glm::distance(enemy.tank.position(), slamOrigin);
+            if (enemy.tank.alive() && dist < 7.0f)
+                enemy.tank.applyHitImpulse(slamOrigin, (enemy.tank.position() - slamOrigin) + glm::vec3{0.0f, 0.6f * slamScale, 0.0f});
+        }
+    }
 
     // Prevent driving straight over an un-locked ground aim point from flipping the sightline 180 degrees.
     if (selectedTarget == nullptr && hoveredEnemyId_ == kInvalidEntityId)
@@ -979,20 +984,28 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
     frame.hasImpact = aim.hit;
     frame.impactPoint = aim.hit ? aim.point : end;
     frame.canHitEnemy = aim.hit && findAliveEnemy(aim.entityId);
-    if (aim.hit)
+    if (player_.alive())
     {
-        const glm::vec3 color = frame.canHitEnemy ? glm::vec3{1, 0.4f, 0.08f} : glm::vec3{0.2f, 0.9f, 1};
-        const auto normal = aim.normal;
-        const auto tangent = glm::normalize(glm::cross(normal, std::abs(normal.y) < 0.8f ?
-            glm::vec3{0, 1, 0} : glm::vec3{1, 0, 0}));
-        const auto bitangent = glm::cross(normal, tangent);
-        const auto origin = aim.point + normal * 0.025f;
-        auto ring = [&](int i) {
-            const float angle = glm::two_pi<float>() * static_cast<float>(i) / 24.0f;
-            return origin + 0.26f * (tangent * std::cos(angle) + bitangent * std::sin(angle));
-        };
-        for (int i = 0; i < 24; ++i)
-            frame.lines.push_back({ring(i), ring(i + 1), color});
+        const glm::vec3 aimColor = frame.canHitEnemy ? glm::vec3{1.0f, 0.40f, 0.08f} : glm::vec3{0.20f, 0.90f, 1.0f};
+        const float aimLineEndDist = aim.hit ? glm::distance(muzzle.muzzleOrigin, aim.point) : 26.0f;
+        frame.lines.push_back({
+            muzzle.muzzleOrigin,
+            muzzle.muzzleOrigin + muzzle.muzzleForward * aimLineEndDist,
+            aimColor});
+        if (aim.hit)
+        {
+            const auto normal = aim.normal;
+            const auto tangent = glm::normalize(glm::cross(normal, std::abs(normal.y) < 0.8f ?
+                glm::vec3{0, 1, 0} : glm::vec3{1, 0, 0}));
+            const auto bitangent = glm::cross(normal, tangent);
+            const auto origin = aim.point + normal * 0.025f;
+            auto ring = [&](int i) {
+                const float angle = glm::two_pi<float>() * static_cast<float>(i) / 24.0f;
+                return origin + 0.26f * (tangent * std::cos(angle) + bitangent * std::sin(angle));
+            };
+            for (int i = 0; i < 24; ++i)
+                frame.lines.push_back({ring(i), ring(i + 1), aimColor});
+        }
     }
     frame.debugOverlay = debugOverlay_;
     frame.playerPos = player_.position();
@@ -1043,7 +1056,6 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
         glm::vec3{0.24f, 0.62f, 0.36f},
         debugOverlay_,
         true,
-        true,
         false,
         false,
         glm::vec3{1.0f});
@@ -1063,7 +1075,6 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
             enemy.tank.evaluatePose(alpha),
             enemyColor,
             debugOverlay_ && enemy.tank.alive(),
-            false,
             false,
             isSelected,
             isSelected,
@@ -1246,6 +1257,73 @@ void runCp02UnitChecks()
             atBoundary,
             outsideRadius,
             belowHeight);
+    }
+}
+
+void runCp04UnitChecks()
+{
+    std::println("=== [CP04 QA Unit Checks] ===");
+
+    {
+        OBB box{};
+        box.center = glm::vec3{0.0f, 0.5f, 0.0f};
+        box.axes = glm::mat3{1.0f};
+        box.halfExtents = glm::vec3{1.1f, 0.45f, 1.5f};
+
+        const glm::vec3 impulse{0.0f, 0.0f, -8.0f};
+        glm::vec3 centerVel{0.0f}, centerAng{0.0f};
+        glm::vec3 cornerVel{0.0f}, cornerAng{0.0f};
+
+        Physics::applyImpulseAt(box, 1.0f, box.center, impulse, centerVel, centerAng);
+        Physics::applyImpulseAt(box, 1.0f, box.center + glm::vec3{0.9f, 0.0f, 0.0f}, impulse, cornerVel, cornerAng);
+
+        const bool sameLin = glm::distance(centerVel, cornerVel) < 1e-5f;
+        const bool centerZeroSpin = glm::length(centerAng) < 1e-5f;
+        const bool cornerSpinsYaw = cornerAng.y > 0.1f;
+        const bool pass = sameLin && centerZeroSpin && cornerSpinsYaw;
+        std::println(
+            "[QA-15] {} | sameLin={} centerSpin={:.4f} cornerYawSpin={:.3f}",
+            pass ? "PASS" : "FAIL",
+            sameLin,
+            glm::length(centerAng),
+            cornerAng.y);
+    }
+
+    {
+        const glm::mat3 rotA = glm::mat3(glm::rotate(glm::mat4{1.0f}, 0.42f, glm::vec3{0.0f, 1.0f, 0.0f}));
+        const glm::mat3 rotB = glm::mat3(glm::rotate(glm::mat4{1.0f}, -0.31f, glm::vec3{0.0f, 1.0f, 0.0f}));
+        const OBB boxA{glm::vec3{0.0f, 0.6f, 0.0f}, rotA, glm::vec3{1.0f, 0.5f, 1.2f}};
+        const OBB boxFar{glm::vec3{4.0f, 0.6f, 0.0f}, rotB, glm::vec3{0.8f, 0.5f, 0.8f}};
+        const OBB boxOverlap{glm::vec3{1.2f, 0.6f, 0.2f}, rotB, glm::vec3{0.8f, 0.5f, 0.8f}};
+
+        glm::vec3 n1{}, n2{};
+        float d1 = 0.0f, d2 = 0.0f;
+        const bool separated = !Physics::contactOBB(boxA, boxFar, n1, d1);
+        const bool overlapped = Physics::contactOBB(boxA, boxOverlap, n2, d2) && std::isfinite(d2) && d2 > 0.0f;
+
+        ArenaScene testScene{};
+        testScene.reset();
+        int firstDrumExplosions = 0;
+        if (!testScene.drums_.empty())
+        {
+            const EntityId firstId = testScene.drums_.front().id;
+            testScene.explodeDrum(testScene.drums_.front());
+            testScene.explodeDrum(testScene.drums_.front());
+            for (const shared::FXEvent& fx : testScene.consumeEffects())
+            {
+                if (fx.kind == shared::FXKind::Explosion && fx.sourceId == firstId)
+                    ++firstDrumExplosions;
+            }
+        }
+
+        const bool pass = separated && overlapped && (firstDrumExplosions == 1);
+        std::println(
+            "[QA-17] {} | separated={} overlapped={} depth={:.3f} drumExplosions={}",
+            pass ? "PASS" : "FAIL",
+            separated,
+            overlapped,
+            d2,
+            firstDrumExplosions);
     }
 }
 } // namespace game

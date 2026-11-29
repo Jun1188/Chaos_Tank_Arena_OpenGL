@@ -306,7 +306,8 @@ void TankEntity::applyFireRecoil(const glm::vec3& fireForward)
     const glm::vec3 recoilXZ = (horizLen > 1e-4f) ? (recoilHoriz / horizLen) : glm::vec3{0.0f, 0.0f, 1.0f};
 
     const glm::vec3 worldTorqueAxis = glm::cross(glm::vec3{0.0f, 1.0f, 0.0f}, recoilXZ);
-    const glm::vec3 localTorqueAxis = glm::inverse(curr_.bodyRot) * worldTorqueAxis;
+    glm::vec3 localTorqueAxis = glm::inverse(curr_.bodyRot) * worldTorqueAxis;
+    localTorqueAxis.z *= 1.35f; // Emphasize lateral-fire roll kick vs forward-fire nose-up pitch.
 
     if (curr_.airborne)
     {
