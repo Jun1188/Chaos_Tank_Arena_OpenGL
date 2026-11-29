@@ -48,7 +48,9 @@ struct RuntimeState
     render::CameraController cameraController{};
     render::ParticleFx particleFx{}; // [render:particles]
     render::DynamicLightPool dynamicLights{}; // [render:dynamiclight]
-    std::size_t prevProjectileCount{0}; // [render:dynamiclight] Detects firing by projectile count increase.
+    float trailTimer{};
+    float cameraKick{};
+    bool debugBurstHeld{};
     bool prevZoomActive{false};
 
     bool middleMouseHeld{false};
@@ -109,6 +111,55 @@ void computeAimQuarterViewTarget(
         anchorPos.x + subtleTankOffset.x + fwd.x * leadDist,
         lookY,
         anchorPos.z + subtleTankOffset.z + fwd.z * leadDist};
+}
+
+// Fixed ticks own burst creation. Drawing another camera only reads the resulting pools.
+void updateFrameEffects(float rawDt)
+{
+    auto& runtime = g_Runtime;
+    auto& particles = runtime.particleFx.System();
+    const float scaledDt = rawDt * runtime.latestFrame.trickshot.timeScale;
+    particles.Update(scaledDt);
+    runtime.cameraKick *= std::exp(-18.0f * rawDt);
+    for (const auto& event : runtime.scene.consumeEffects())
+    {
+        render::FxKind kind = render::FxKind::ImpactSpark;
+        switch (event.kind)
+        {
+        case shared::FXKind::Fired:
+            kind = render::FxKind::MuzzleFlash;
+            runtime.dynamicLights.SpawnMuzzleFlash(event.position);
+            if (event.sourceId == runtime.scene.player().id())
+                runtime.cameraKick = 1.8f;
+            break;
+        case shared::FXKind::Explosion:
+        case shared::FXKind::HitTank:
+            kind = render::FxKind::Explosion;
+            runtime.dynamicLights.SpawnExplosion(event.position);
+            break;
+        case shared::FXKind::Landing: kind = render::FxKind::Dust; break;
+        case shared::FXKind::Impact: break;
+        }
+        particles.EmitBurst({kind, event.position, event.direction, event.scale});
+    }
+    runtime.trailTimer += scaledDt;
+    const bool emitSmoke = runtime.trailTimer >= 0.015f;
+    if (emitSmoke)
+        runtime.trailTimer = std::fmod(runtime.trailTimer, 0.015f);
+    for (const auto& shell : runtime.latestFrame.shells)
+    {
+        particles.AddBillboard(shell.position, 0.55f, {1, 0.8f, 0.4f, 1});
+        if (emitSmoke)
+            particles.EmitBurst({render::FxKind::Smoke, shell.position, -shell.velocity, 1.0f});
+    }
+    GLFWwindow* window = glfwGetCurrentContext();
+    const bool debugDown = window && glfwGetKey(window, GLFW_KEY_F11) == GLFW_PRESS;
+    if (debugDown && !runtime.debugBurstHeld)
+        particles.EmitBurst({render::FxKind::Explosion, runtime.latestFrame.playerPos +
+            runtime.scene.playerInterpolatedForwardXZ(1.0f) * 6.0f + glm::vec3{0, 0.5f, 0}, {0, 1, 0}, 1.5f});
+    runtime.debugBurstHeld = debugDown;
+    runtime.dynamicLights.Update(scaledDt);
+    runtime.dynamicLights.Upload();
 }
 
 void resetArenaCamera(Camera& cam)
@@ -281,6 +332,8 @@ void Application::Update()
         {
             g_Runtime.input.reset();
             g_Runtime.timeManager.reset();
+            g_Runtime.trailTimer = g_Runtime.cameraKick = 0.0f;
+            g_Runtime.presentedView.valid = false;
             g_Runtime.dynamicLights.Clear(); // [render:dynamiclight]
             g_Runtime.particleFx.Reset(); // [render:particles]
             if (!m_Cameras.empty())
@@ -398,19 +451,7 @@ void Application::Update()
         g_Runtime.mainCamFovDeg);
 
     g_Runtime.latestFrame = g_Runtime.scene.buildFrame(renderAlpha);
-    g_Runtime.particleFx.Update(g_Runtime.scene, g_Runtime.latestFrame, clampedRawDt); // [render:particles] Call before clearFrameHits().
-    // [render:dynamiclight] begin - hit explosion lights, muzzle lights for new shells, then update and upload UBO.
-    for (const game::HitRecord& hit : g_Runtime.scene.frameHits())
-        g_Runtime.dynamicLights.SpawnExplosion(hit.point);
-    {
-        const auto& projectiles = g_Runtime.scene.projectiles();
-        if (projectiles.size() > g_Runtime.prevProjectileCount)
-            g_Runtime.dynamicLights.SpawnMuzzleFlash(projectiles.back().pos);
-        g_Runtime.prevProjectileCount = projectiles.size();
-    }
-    g_Runtime.dynamicLights.Update(clampedRawDt * g_Runtime.scene.timeScale());
-    g_Runtime.dynamicLights.Upload();
-    // [render:dynamiclight] end
+    updateFrameEffects(clampedRawDt);
     g_Runtime.scene.clearFrameHits();
 
     // Start FOV blend on trickshot zoom enter/exit (uses rawDt, unaffected by slow-mo).
@@ -422,11 +463,12 @@ void Application::Update()
         const game::TrickshotConfig& tsConfig = g_Runtime.scene.trickshot().config();
         const float durationSec = zoomIn ? tsConfig.transitionInDurationSec : tsConfig.transitionOutDurationSec;
         g_Runtime.cameraController.ZoomFrom(g_Runtime.cameraController.CurrentFov());
-        g_Runtime.cameraController.ZoomTo(zoomIn ? tsConfig.subFovDeg : g_Runtime.mainCamFovDeg);
+        g_Runtime.cameraController.ZoomTo(zoomIn ? camReq.fovDeg : g_Runtime.mainCamFovDeg);
         g_Runtime.cameraController.ZoomSpeed(1.0f / std::max(durationSec, 1e-4f));
         g_Runtime.prevZoomActive = zoomIn;
     }
     g_Runtime.cameraController.Update(camReq, clampedRawDt);
+    camReq.fovDeg += g_Runtime.cameraKick;
 
     if (!m_Cameras.empty() && !g_Runtime.middleMouseHeld)
     {

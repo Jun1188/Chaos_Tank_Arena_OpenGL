@@ -61,26 +61,7 @@ struct TankSpec
 
 TankSpec makeSandTankSpec();
 
-struct TankPose
-{
-    glm::vec2 wheelSpinRad{0.0f};
-    glm::mat4 bodyWorld{1.0f};
-    glm::mat4 turretWorld{1.0f};
-    glm::mat4 barrelWorld{1.0f};
-
-    glm::mat4 bodyDraw{1.0f};
-    glm::mat4 turretDraw{1.0f};
-    glm::mat4 barrelDraw{1.0f};
-
-    OBB bodyOBB{};
-    OBB turretOBB{};
-    OBB barrelOBB{};
-
-    glm::vec3 barrelHingeWorld{0.0f};
-    glm::vec3 muzzleOrigin{0.0f};
-    glm::vec3 muzzleForward{0.0f, 0.0f, -1.0f};
-    glm::mat3 muzzleAxes{1.0f};
-};
+using shared::TankPose;
 
 struct Projectile
 {

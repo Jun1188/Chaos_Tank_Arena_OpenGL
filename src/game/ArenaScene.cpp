@@ -328,6 +328,7 @@ void ArenaScene::reset()
     barricade_.reset(barricadeId, glm::vec3{-1.25f, 0.95f, -6.2f}, glm::vec3{1.25f, 0.95f, 0.35f});
 
     projectiles_.clear();
+    effects_.clear();
     frameHits_.clear();
     explosionBursts_.clear();
     trickshot_.reset();
@@ -427,6 +428,7 @@ void ArenaScene::firePlayerCannon(bool ignoreCooldown)
     if (player_.tryFire(spawned, ignoreCooldown))
     {
         projectiles_.push_back(spawned);
+        effects_.push_back({shared::FXKind::Fired, spawned.pos, glm::normalize(spawned.velocity), 1.0f, spawned.ownerId});
         player_.applyFireRecoil(spawned.velocity);
         explosionBursts_.push_back({spawned.pos, 0.0f, 0.18f});
         std::println(
@@ -565,6 +567,7 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
             if (glm::dot(jumpDir, jumpDir) < 1e-4f)
                 jumpDir = aimForwardXZ;
             explosionBursts_.push_back({player_.position(), 0.0f, 0.45f});
+            effects_.push_back({shared::FXKind::Explosion, player_.position(), {0, 1, 0}, 1.0f, player_.id()});
             player_.triggerExplosionJump(jumpDir);
             trickshot_.onTakeoff(true);
             std::println("[CP02] Explosion Jump (B) | Airborne Mild Slow={:.2f}x", trickshot_.timeScale());
@@ -591,6 +594,8 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
             playerObstacles.push_back(enemy.tank.evaluatePose().bodyOBB);
     }
 
+    const float descentSpeed = -player_.velocity().y;
+    const bool wasAirborne = player_.isAirborne() && !player_.isInRecoilHop();
     player_.applyDrive(
         cmd.moveForward,
         cmd.moveRight,
@@ -599,6 +604,9 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
         &ramp_,
         playerObstacles,
         kFloorHalfWidth - 2.0f);
+
+    if (wasAirborne && !player_.isAirborne() && descentSpeed > 7.5f)
+        effects_.push_back({shared::FXKind::Landing, player_.position(), {0, 1, 0}, 1.4f, player_.id()});
 
     // Prevent driving straight over an un-locked ground aim point from flipping the sightline 180 degrees.
     if (selectedTarget == nullptr && hoveredEnemyId_ == kInvalidEntityId)
@@ -828,6 +836,12 @@ void ArenaScene::stepProjectiles(float dt)
         const glm::vec3 nextPos = proj.pos + proj.velocity * stepDt;
 
         const SegmentHit contact = Physics::traceSegment(proj.pos, nextPos, colliders, proj.ownerId);
+        if (contact.hit)
+        {
+            const bool tankHit = contact.part == PartKind::Body || contact.part == PartKind::Turret || contact.part == PartKind::Barrel;
+            effects_.push_back({tankHit ? shared::FXKind::HitTank : shared::FXKind::Impact,
+                contact.point, contact.normal, 1.0f, proj.ownerId});
+        }
         if (contact.hit && contact.part == PartKind::Prop && contact.entityId == barricade_.id)
         {
             proj.pos = contact.point;
@@ -891,6 +905,13 @@ void ArenaScene::stepProjectiles(float dt)
     }
 
     std::erase_if(projectiles_, [](const Projectile& p) { return p.pendingRemoval; });
+}
+
+std::vector<shared::FXEvent> ArenaScene::consumeEffects()
+{
+    std::vector<shared::FXEvent> events;
+    events.swap(effects_);
+    return events;
 }
 
 PreviewFrame ArenaScene::buildFrame(float alpha)
@@ -997,6 +1018,7 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
     for (const Projectile& proj : projectiles_)
     {
         const glm::vec3 renderPos = glm::mix(proj.prevPos, proj.pos, t);
+        frame.shells.push_back({renderPos, proj.velocity});
         const glm::mat4 projDraw =
             glm::translate(glm::mat4{1.0f}, renderPos) *
             glm::scale(glm::mat4{1.0f}, glm::vec3{0.30f});

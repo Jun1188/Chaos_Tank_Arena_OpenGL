@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include "shared/RenderBridge.h"
+
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <span>
@@ -19,12 +21,7 @@ enum class PartKind : std::uint8_t
     Barrel,
 };
 
-struct OBB
-{
-    glm::vec3 center{0.0f};
-    glm::mat3 axes{1.0f};
-    glm::vec3 halfExtents{0.5f};
-};
+using shared::OBB;
 
 struct TraceCollider
 {

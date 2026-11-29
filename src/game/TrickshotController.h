@@ -7,22 +7,9 @@
 
 namespace game
 {
-struct PresentedView
-{
-    glm::mat4 view{1.0f};
-    glm::mat4 projection{1.0f};
-    glm::ivec4 viewport{0, 0, 1280, 720};
-    glm::vec2 windowSize{1280.0f, 720.0f};
-    bool valid{false};
-};
+using shared::PresentedView;
 
-enum class TrickshotState : std::uint8_t
-{
-    Idle = 0,
-    TransitionIn,
-    AimReady,
-    TransitionOut,
-};
+using shared::TrickshotState;
 
 enum class ZoomTriggerSource : std::uint8_t
 {
@@ -31,26 +18,9 @@ enum class ZoomTriggerSource : std::uint8_t
     LeftHold,
 };
 
-struct CameraRequest
-{
-    bool active{false};
-    glm::vec3 position{0.0f, 13.0f, 19.0f};
-    glm::vec3 lookAt{0.0f, 0.8f, 0.0f};
-    float fovDeg{45.0f};
-    float blendAlpha{0.0f};
-};
+using shared::CameraRequest;
 
-struct TrickshotHudState
-{
-    TrickshotState state{TrickshotState::Idle};
-    EntityId selectedTargetId{kInvalidEntityId};
-    bool showClickIcon{false};
-    float timeScale{1.0f};
-    float aimYawOffsetRad{0.0f};
-    float aimPitchOffsetRad{0.0f};
-    float maxAimYawRad{0.42f};
-    float maxAimPitchRad{0.32f};
-};
+using shared::TrickshotHudState;
 
 struct TrickshotConfig
 {

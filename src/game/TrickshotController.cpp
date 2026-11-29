@@ -292,7 +292,7 @@ void TrickshotController::update(
     cameraRequest_.active = (transitionT_ > 0.0f);
     cameraRequest_.position = glm::mix(mainCamPos, lastSubCamPos_, smoothT);
     cameraRequest_.lookAt = glm::mix(mainCamLookAt, lastSubCamLookAt_, smoothT);
-    cameraRequest_.fovDeg = glm::mix(mainCamFovDeg, config_.subFovDeg, smoothT);
+    cameraRequest_.fovDeg = isZoomActive() ? config_.subFovDeg : mainCamFovDeg;
 }
 
 glm::vec3 TrickshotController::computeAimWorldTarget(

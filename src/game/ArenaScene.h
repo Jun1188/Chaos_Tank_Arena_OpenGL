@@ -49,53 +49,13 @@ struct PropBody
         float arenaHalfExtent = 23.0f);
 };
 
-struct PreviewBoxItem
-{
-    glm::mat4 worldMatrix{1.0f};
-    glm::vec3 color{1.0f};
-    bool wireframe{false};
-    bool tankFallback{false};
-    bool keepOpaqueInZoom{false};
-    glm::vec3 worldCenter{0.0f};
-    float boundingRadius{0.5f};
-};
+using shared::PreviewBoxItem;
 
-struct PreviewLineItem
-{
-    glm::vec3 a{0.0f};
-    glm::vec3 b{0.0f};
-    glm::vec3 color{1.0f};
-};
+using shared::PreviewLineItem;
 
-struct PreviewTankItem
-{
-    TankPose pose{};
-    glm::vec3 tint{1.0f};
-    bool isPlayer{false};
-    bool isZoomTarget{false};
-    glm::vec3 worldCenter{0.0f};
-    float boundingRadius{1.8f};
-};
+using shared::PreviewTankItem;
 
-struct PreviewFrame
-{
-    std::vector<PreviewTankItem> tanks{};
-    std::vector<PreviewBoxItem> boxes{};
-    std::vector<PreviewLineItem> lines{};
-    glm::vec3 playerPos{0.0f};
-    bool playerAirborne{false};
-    float playerHeight{0.0f};
-    int playerHp{100};
-    int targetHp{100};
-    int targetMaxHp{100};
-    std::uint32_t totalTargetHits{0};
-    std::size_t activeProjectiles{0};
-    bool debugOverlay{true};
-    float zoomAlphaFade{0.0f};
-    glm::vec3 zoomTargetPos{0.0f, 1.0f, -10.0f};
-    CameraRequest cameraRequest{};
-    TrickshotHudState trickshot{};
-};
+struct PreviewFrame : shared::RenderFrameSnapshot {};
 
 struct AimCameraContext
 {
@@ -135,6 +95,7 @@ public:
     std::uint32_t totalTargetHits() const { return totalTargetHits_; }
     bool debugOverlay() const { return debugOverlay_; }
 
+    std::vector<shared::FXEvent> consumeEffects();
     void clearFrameHits() { frameHits_.clear(); }
 
 private:
@@ -157,6 +118,7 @@ private:
     TankEntity player_{};
     std::vector<EnemyEntity> enemies_{};
     std::vector<Projectile> projectiles_{};
+    std::vector<shared::FXEvent> effects_{};
     std::vector<HitRecord> frameHits_{};
     std::vector<TraceCollider> displayedColliders_{};
     TrickshotController trickshot_{};
