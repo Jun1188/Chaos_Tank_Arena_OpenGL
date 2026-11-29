@@ -109,6 +109,13 @@ struct ShellView
 
 enum class FXKind { Fired, HitTank, Impact, Explosion, Landing };
 
+enum class MatchOutcome : std::uint8_t
+{
+    Playing = 0,
+    Victory,
+    Defeat,
+};
+
 struct FXEvent
 {
     FXKind kind{};
@@ -128,8 +135,12 @@ struct RenderFrameSnapshot
     bool playerAirborne{false};
     float playerHeight{0.0f};
     int playerHp{100};
+    int playerMaxHp{100};
     int targetHp{100};
     int targetMaxHp{100};
+    std::uint32_t aliveEnemies{0};
+    std::uint32_t totalEnemies{0};
+    MatchOutcome matchOutcome{MatchOutcome::Playing};
     std::uint32_t totalTargetHits{0};
     std::size_t activeProjectiles{0};
     bool debugOverlay{true};

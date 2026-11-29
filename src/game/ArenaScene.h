@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <utility>
 #include <vector>
 
 namespace game
@@ -22,10 +23,45 @@ struct HitRecord
     int damage{0};
 };
 
+enum class EnemyAiMode : std::uint8_t
+{
+    Recovery = 0,
+    HazardShot,
+    RangedCombat,
+    Chase,
+    Patrol,
+};
+
+struct EnemyBrainContext
+{
+    bool playerAlive{true};
+    glm::vec3 playerPos{0.0f};
+    std::span<const TraceCollider> colliders{};
+    std::span<const std::pair<EntityId, OBB>> activeDrums{};
+};
+
+struct EnemyBrainCommand
+{
+    EnemyAiMode mode{EnemyAiMode::Patrol};
+    glm::vec3 worldMoveDirXZ{0.0f};
+    glm::vec3 aimTarget{0.0f, 0.9f, 0.0f};
+    bool fireRequested{false};
+};
+
 struct EnemyEntity
 {
     EntityId id{kInvalidEntityId};
     TankEntity tank{};
+    std::vector<glm::vec3> patrolWaypoints{};
+    std::size_t patrolIndex{0};
+    glm::vec3 lastKnownPlayerPos{0.0f};
+    float memoryRemainingSec{0.0f};
+    float recoveryHoldSec{0.0f};
+    float strafePhase{0.0f};
+    bool hasLastKnownPlayerPos{false};
+    EnemyAiMode lastMode{EnemyAiMode::Patrol};
+
+    EnemyBrainCommand tickBrain(float dt, const EnemyBrainContext& ctx);
 };
 
 struct PropBody
@@ -93,12 +129,18 @@ public:
     const TrickshotController& trickshot() const { return trickshot_; }
     float timeScale() const { return trickshot_.timeScale(); }
     std::uint32_t totalTargetHits() const { return totalTargetHits_; }
+    shared::MatchOutcome matchOutcome() const { return matchOutcome_; }
     bool debugOverlay() const { return debugOverlay_; }
 
     std::vector<shared::FXEvent> consumeEffects();
     void clearFrameHits() { frameHits_.clear(); }
 
 private:
+    EntityId spawnEnemy(
+        const TankSpec& spec,
+        const glm::vec3& groundPos,
+        float bodyYawRad,
+        std::vector<glm::vec3> patrolWaypoints);
     EnemyEntity* findAliveEnemy(EntityId id);
     const EnemyEntity* findAliveEnemy(EntityId id) const;
     std::vector<TraceCollider> gatherColliders(bool interpolated, float alpha) const;
@@ -139,11 +181,14 @@ private:
     EntityId hoveredEnemyId_{kInvalidEntityId};
     EntityId nextEntityId_{1};
     std::uint32_t totalTargetHits_{0};
+    shared::MatchOutcome matchOutcome_{shared::MatchOutcome::Playing};
     bool debugOverlay_{true};
     friend void runCp04UnitChecks();
+    friend void runCp05UnitChecks();
 };
 
 void runCp01UnitChecks();
 void runCp02UnitChecks();
 void runCp04UnitChecks();
+void runCp05UnitChecks();
 } // namespace game

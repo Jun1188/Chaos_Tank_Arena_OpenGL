@@ -112,6 +112,8 @@ public:
     bool tookOffThisTick() const { return tookOffThisTick_; }
     float heightAboveGround(const RampSurface* ramp = nullptr) const;
     float cooldownRemaining() const { return cooldownRemaining_; }
+    float driveBasisYaw() const { return driveBasisYaw_; }
+    float boostBlend() const { return boostBlend_; }
     const glm::vec3& position() const { return curr_.bodyPos; }
     const glm::vec3& velocity() const { return curr_.velocity; }
     const TankSpec& spec() const { return spec_; }

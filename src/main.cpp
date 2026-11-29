@@ -276,6 +276,7 @@ void Application::OnKeyEvent(int key, int action, int mods)
         game::runCp01UnitChecks();
         game::runCp02UnitChecks();
         game::runCp04UnitChecks();
+        game::runCp05UnitChecks();
         return;
     }
 
@@ -492,14 +493,21 @@ void Application::Update()
     }
 
     const auto& ts = g_Runtime.latestFrame.trickshot;
+    const std::string_view outcomeLabel =
+        (g_Runtime.latestFrame.matchOutcome == shared::MatchOutcome::Victory) ? "VICTORY"
+        : (g_Runtime.latestFrame.matchOutcome == shared::MatchOutcome::Defeat) ? "DEFEAT"
+        : "COMBAT";
     std::string nextTitle = std::format(
-        "Chaos Tank Arena [CP02] | Focus: {} | State: {} ({:.2f}x) | FOV: {:.0f} | Target HP: {}/{} | B:Jump RMB:Zoom LMB:Fire r:Hull R:Reset",
+        "Chaos Tank Arena | {} | HP: {}/{} | Enemies: {}/{} | Focus: {} | Zoom: {} ({:.2f}x, {:.0f}deg) | Shift+R:Reset",
+        outcomeLabel,
+        g_Runtime.latestFrame.playerHp,
+        g_Runtime.latestFrame.playerMaxHp,
+        g_Runtime.latestFrame.aliveEnemies,
+        g_Runtime.latestFrame.totalEnemies,
         ts.selectedTargetId == game::kInvalidEntityId ? std::string{"None"} : std::format("ID={}", ts.selectedTargetId),
         trickshotStateLabel(ts.state),
         ts.timeScale,
-        g_Runtime.cameraController.CurrentFov(),
-        g_Runtime.latestFrame.targetHp,
-        g_Runtime.latestFrame.targetMaxHp);
+        g_Runtime.cameraController.CurrentFov());
     if (nextTitle != g_Runtime.lastWindowTitle)
     {
         g_Runtime.lastWindowTitle = std::move(nextTitle);
