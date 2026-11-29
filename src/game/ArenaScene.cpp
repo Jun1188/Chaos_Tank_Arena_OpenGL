@@ -160,12 +160,8 @@ void PropBody::applyHitImpulse(const glm::vec3& hitPoint, const glm::vec3& impul
     const float len = glm::length(dir);
     dir = (len > 1e-4f) ? (dir / len) : glm::vec3{0.0f, 0.0f, -1.0f};
 
-    const glm::vec3 lever = hitPoint - pos;
-    const glm::vec3 worldTorque = glm::cross(lever, dir);
-    const glm::vec3 localTorque = glm::inverse(rot) * worldTorque;
-
-    velocity += glm::vec3{dir.x, 0.0f, dir.z} * 11.0f + glm::vec3{0.0f, 6.2f, 0.0f};
-    angularVel += localTorque * 9.5f + glm::vec3{2.5f, 1.8f, -2.2f};
+    Physics::applyImpulseAt(toOBB(), 0.85f, hitPoint, dir * 9.0f, velocity, angularVel);
+    velocity.y = std::min(12.5f, velocity.y + 4.5f);
 }
 
 void PropBody::step(
@@ -327,6 +323,9 @@ void ArenaScene::reset()
     const EntityId barricadeId = nextEntityId_++;
     barricade_.reset(barricadeId, glm::vec3{-1.25f, 0.95f, -6.2f}, glm::vec3{1.25f, 0.95f, 0.35f});
 
+    drums_.clear();
+    for (const glm::vec3 center : {glm::vec3{4, 0.85f, 11}, glm::vec3{8, 0.85f, 13}})
+        drums_.push_back({nextEntityId_++, {center, glm::mat3{1.0f}, {0.62f, 0.85f, 0.62f}}, false});
     projectiles_.clear();
     effects_.clear();
     frameHits_.clear();
@@ -587,6 +586,9 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
 
     std::vector<OBB> playerObstacles{};
     playerObstacles.reserve(1 + enemies_.size());
+    checkDrumContact(player_, dt);
+    for (const Drum& drum : drums_)
+        if (!drum.exploded) playerObstacles.push_back(drum.box);
     playerObstacles.push_back(barricade_.toOBB(1.0f));
     for (const EnemyEntity& enemy : enemies_)
     {
@@ -633,6 +635,9 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
         EnemyEntity& enemy = enemies_[i];
         std::vector<OBB> enemyObstacles{};
         enemyObstacles.reserve(1 + enemies_.size());
+        checkDrumContact(enemy.tank, dt);
+        for (const Drum& drum : drums_)
+            if (!drum.exploded) enemyObstacles.push_back(drum.box);
         enemyObstacles.push_back(barricade_.toOBB(1.0f));
         if (player_.alive())
             enemyObstacles.push_back(player_.evaluatePose().bodyOBB);
@@ -726,6 +731,9 @@ std::vector<TraceCollider> ArenaScene::gatherColliders(bool interpolated, float 
     colliders.push_back({kInvalidEntityId, PartKind::Terrain, rampSupportBox_});
     colliders.push_back({barricade_.id, PartKind::Prop, barricade_.toOBB(interpolated ? alpha : 1.0f)});
 
+    for (const Drum& drum : drums_)
+        if (!drum.exploded) colliders.push_back({drum.id, PartKind::Prop, drum.box});
+
     if (player_.alive())
     {
         const TankPose p = interpolated ? player_.evaluatePose(alpha) : player_.evaluatePose();
@@ -780,29 +788,26 @@ glm::vec3 ArenaScene::computeMouseAimPoint(
     const SegmentHit hit = Physics::traceSegment(nearPt, rayEnd, colliders, player_.id());
 
     glm::vec3 target = hit.hit ? hit.point : (nearPt + rayDir * 45.0f);
-    if (outHoveredEnemyId != nullptr)
+    if (findAliveEnemy(hit.entityId))
     {
-        if (hit.hit && hit.entityId != kInvalidEntityId && hit.part != PartKind::Terrain && hit.part != PartKind::Prop)
+        if (outHoveredEnemyId) *outHoveredEnemyId = hit.entityId;
+    }
+    else if (!hit.hit || hit.part == PartKind::Terrain)
+    {
+        float nearest = 2.2f;
+        for (const auto& enemy : enemies_)
         {
-            *outHoveredEnemyId = hit.entityId;
-        }
-        else
-        {
-            float bestDistSq = 2.2f * 2.2f;
-            for (const EnemyEntity& enemy : enemies_)
-            {
-                if (!enemy.tank.alive())
-                    continue;
-                const glm::vec2 d{
-                    target.x - enemy.tank.position().x,
-                    target.z - enemy.tank.position().z};
-                const float dSq = glm::dot(d, d);
-                if (dSq < bestDistSq)
-                {
-                    bestDistSq = dSq;
-                    *outHoveredEnemyId = enemy.id;
-                }
-            }
+            if (!enemy.tank.alive()) continue;
+            const auto center = enemy.tank.evaluatePose().turretOBB.center;
+            const float along = glm::dot(center - nearPt, rayDir);
+            if (along < 0.0f) continue;
+            const float gap = glm::length(center - (nearPt + along * rayDir));
+            if (gap >= nearest) continue;
+            const auto visible = Physics::traceSegment(nearPt, center, colliders, player_.id());
+            if (visible.entityId != enemy.id) continue;
+            nearest = gap;
+            target = glm::mix(nearPt + along * rayDir, center, 1.0f - gap / 2.2f);
+            if (outHoveredEnemyId) *outHoveredEnemyId = enemy.id;
         }
     }
 
@@ -819,12 +824,52 @@ glm::vec3 ArenaScene::computeMouseAimPoint(
     return target;
 }
 
+void ArenaScene::explodeDrum(Drum& drum)
+{
+    if (drum.exploded)
+        return;
+    drum.exploded = true;
+    const auto center = drum.box.center;
+    effects_.push_back({shared::FXKind::Explosion, center, {0, 1, 0}, 1.8f, drum.id});
+    explosionBursts_.push_back({center, 0.0f, 0.48f});
+    auto blast = [&](TankEntity& tank) {
+        const auto body = tank.evaluatePose().bodyOBB;
+        const auto offset = body.center - center;
+        const float distance = glm::length(offset);
+        if (tank.alive() && distance < 6.0f)
+        {
+            tank.applyHitImpulse(body.center - offset * 0.25f, offset + glm::vec3{0, 0.5f, 0});
+            tank.applyDamage(static_cast<int>(40.0f * (1.0f - distance / 6.0f)));
+        }
+    };
+    blast(player_);
+    for (auto& enemy : enemies_) blast(enemy.tank);
+    if (glm::distance(barricade_.pos, center) < 6.0f)
+        barricade_.applyHitImpulse(center, barricade_.pos - center);
+    for (auto& nearby : drums_)
+        if (!nearby.exploded && glm::distance(center, nearby.box.center) < 5.0f)
+            explodeDrum(nearby);
+}
+
+void ArenaScene::checkDrumContact(const TankEntity& tank, float dt)
+{
+    if (glm::length(tank.velocity()) < 9.0f)
+        return;
+    auto body = tank.evaluatePose().bodyOBB;
+    body.center += tank.velocity() * dt;
+    for (auto& drum : drums_)
+    {
+        glm::vec3 normal{};
+        float depth{};
+        if (!drum.exploded && Physics::contactOBB(body, drum.box, normal, depth))
+            explodeDrum(drum);
+    }
+}
+
 void ArenaScene::stepProjectiles(float dt)
 {
     if (projectiles_.empty())
         return;
-
-    const std::vector<TraceCollider> colliders = gatherColliders(false, 0.0f);
 
     for (Projectile& proj : projectiles_)
     {
@@ -835,7 +880,15 @@ void ArenaScene::stepProjectiles(float dt)
         const float stepDt = std::min(dt, proj.remainingLife);
         const glm::vec3 nextPos = proj.pos + proj.velocity * stepDt;
 
+        const auto colliders = gatherColliders(false, 1.0f);
         const SegmentHit contact = Physics::traceSegment(proj.pos, nextPos, colliders, proj.ownerId);
+        if (contact.hit && contact.part == PartKind::Prop && contact.entityId != barricade_.id)
+        {
+            for (auto& drum : drums_)
+                if (drum.id == contact.entityId) explodeDrum(drum);
+            proj.pendingRemoval = true;
+            continue;
+        }
         if (contact.hit)
         {
             const bool tankHit = contact.part == PartKind::Body || contact.part == PartKind::Turret || contact.part == PartKind::Barrel;
@@ -919,6 +972,28 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
     displayedColliders_ = gatherColliders(true, alpha);
 
     PreviewFrame frame{};
+    const auto muzzle = player_.evaluatePose(alpha);
+    const auto end = muzzle.muzzleOrigin + muzzle.muzzleForward *
+        (player_.spec().projectileSpeed * player_.spec().projectileLifetimeSec);
+    const auto aim = Physics::traceSegment(muzzle.muzzleOrigin, end, displayedColliders_, player_.id());
+    frame.hasImpact = aim.hit;
+    frame.impactPoint = aim.hit ? aim.point : end;
+    frame.canHitEnemy = aim.hit && findAliveEnemy(aim.entityId);
+    if (aim.hit)
+    {
+        const glm::vec3 color = frame.canHitEnemy ? glm::vec3{1, 0.4f, 0.08f} : glm::vec3{0.2f, 0.9f, 1};
+        const auto normal = aim.normal;
+        const auto tangent = glm::normalize(glm::cross(normal, std::abs(normal.y) < 0.8f ?
+            glm::vec3{0, 1, 0} : glm::vec3{1, 0, 0}));
+        const auto bitangent = glm::cross(normal, tangent);
+        const auto origin = aim.point + normal * 0.025f;
+        auto ring = [&](int i) {
+            const float angle = glm::two_pi<float>() * static_cast<float>(i) / 24.0f;
+            return origin + 0.26f * (tangent * std::cos(angle) + bitangent * std::sin(angle));
+        };
+        for (int i = 0; i < 24; ++i)
+            frame.lines.push_back({ring(i), ring(i + 1), color});
+    }
     frame.debugOverlay = debugOverlay_;
     frame.playerPos = player_.position();
     frame.playerAirborne = player_.isAirborne();
@@ -936,6 +1011,10 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
     frame.zoomAlphaFade = trickshot_.zoomAlphaFade();
     frame.zoomTargetPos = trickshot_.zoomFocusPoint();
 
+    for (const Drum& drum : drums_)
+        if (!drum.exploded)
+            frame.boxes.push_back({makeOBBDrawMatrix(drum.box), {0.88f, 0.20f, 0.08f}, false, false, false,
+                drum.box.center, glm::length(drum.box.halfExtents)});
     const OBB barricadeOBB = barricade_.toOBB(alpha);
     frame.boxes.push_back({makeOBBDrawMatrix(floorBox_), glm::vec3{0.22f, 0.25f, 0.29f}, false, false, true, floorBox_.center, 0.0f});
     frame.boxes.push_back({makeOBBDrawMatrix(rampDeckBox_), glm::vec3{0.76f, 0.56f, 0.22f}, false, false, false, rampDeckBox_.center, glm::length(rampDeckBox_.halfExtents)});

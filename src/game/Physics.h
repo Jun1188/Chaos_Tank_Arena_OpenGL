@@ -42,6 +42,11 @@ struct SegmentHit
 
 namespace Physics
 {
+// Normal points from the obstacle toward the moving box.
+bool contactOBB(const OBB& moving, const OBB& obstacle, glm::vec3& normal, float& depth);
+void applyImpulseAt(const OBB& body, float mass, const glm::vec3& point, const glm::vec3& impulse,
+    glm::vec3& worldVelocity, glm::vec3& localAngularVelocity);
+
 bool intersectSegmentOBB(
     const glm::vec3& start,
     const glm::vec3& end,

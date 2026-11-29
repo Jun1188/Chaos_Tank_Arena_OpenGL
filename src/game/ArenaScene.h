@@ -114,6 +114,10 @@ private:
     OBB rampDeckBox_{};
     OBB rampSupportBox_{};
     PropBody barricade_{};
+    struct Drum { EntityId id{}; OBB box{}; bool exploded{}; };
+    std::vector<Drum> drums_{};
+    void explodeDrum(Drum& drum);
+    void checkDrumContact(const TankEntity& tank, float dt);
 
     TankEntity player_{};
     std::vector<EnemyEntity> enemies_{};

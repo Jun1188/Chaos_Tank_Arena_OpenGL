@@ -135,6 +135,9 @@ struct RenderFrameSnapshot
     bool debugOverlay{true};
     float zoomAlphaFade{0.0f};
     glm::vec3 zoomTargetPos{0.0f, 1.0f, -10.0f};
+    glm::vec3 impactPoint{};
+    bool canHitEnemy{};
+    bool hasImpact{};
     CameraRequest cameraRequest{};
     TrickshotHudState trickshot{};
 };

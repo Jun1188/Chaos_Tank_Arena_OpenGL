@@ -127,6 +127,7 @@ private:
         float bodyPitch{0.0f};
         float turretYaw{0.0f};
         float barrelPitch{0.0f};
+        float barrelRecoil{};
         glm::vec2 wheelSpinRad{0.0f};
         bool airborne{false};
         bool onRamp{false};
