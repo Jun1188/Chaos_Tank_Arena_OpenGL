@@ -1,0 +1,9 @@
+# render::TexturedModel test material (diffuse + specular + normal)
+newmtl BrickTest
+Ka 1.0 1.0 1.0
+Kd 1.0 1.0 1.0
+Ks 1.0 1.0 1.0
+Ns 48.0
+map_Kd test_diffuse.png
+map_Ks test_specular.png
+map_bump test_normal.png
