@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <utility>
 #include <vector>
 
 namespace game
@@ -22,10 +23,45 @@ struct HitRecord
     int damage{0};
 };
 
+enum class EnemyAiMode : std::uint8_t
+{
+    Recovery = 0,
+    HazardShot,
+    RangedCombat,
+    Chase,
+    Patrol,
+};
+
+struct EnemyBrainContext
+{
+    bool playerAlive{true};
+    glm::vec3 playerPos{0.0f};
+    std::span<const TraceCollider> colliders{};
+    std::span<const std::pair<EntityId, OBB>> activeDrums{};
+};
+
+struct EnemyBrainCommand
+{
+    EnemyAiMode mode{EnemyAiMode::Patrol};
+    glm::vec3 worldMoveDirXZ{0.0f};
+    glm::vec3 aimTarget{0.0f, 0.9f, 0.0f};
+    bool fireRequested{false};
+};
+
 struct EnemyEntity
 {
     EntityId id{kInvalidEntityId};
     TankEntity tank{};
+    std::vector<glm::vec3> patrolWaypoints{};
+    std::size_t patrolIndex{0};
+    glm::vec3 lastKnownPlayerPos{0.0f};
+    float memoryRemainingSec{0.0f};
+    float recoveryHoldSec{0.0f};
+    float strafePhase{0.0f};
+    bool hasLastKnownPlayerPos{false};
+    EnemyAiMode lastMode{EnemyAiMode::Patrol};
+
+    EnemyBrainCommand tickBrain(float dt, const EnemyBrainContext& ctx);
 };
 
 struct PropBody
@@ -49,53 +85,13 @@ struct PropBody
         float arenaHalfExtent = 23.0f);
 };
 
-struct PreviewBoxItem
-{
-    glm::mat4 worldMatrix{1.0f};
-    glm::vec3 color{1.0f};
-    bool wireframe{false};
-    bool tankFallback{false};
-    bool keepOpaqueInZoom{false};
-    glm::vec3 worldCenter{0.0f};
-    float boundingRadius{0.5f};
-};
+using shared::PreviewBoxItem;
 
-struct PreviewLineItem
-{
-    glm::vec3 a{0.0f};
-    glm::vec3 b{0.0f};
-    glm::vec3 color{1.0f};
-};
+using shared::PreviewLineItem;
 
-struct PreviewTankItem
-{
-    TankPose pose{};
-    glm::vec3 tint{1.0f};
-    bool isPlayer{false};
-    bool isZoomTarget{false};
-    glm::vec3 worldCenter{0.0f};
-    float boundingRadius{1.8f};
-};
+using shared::PreviewTankItem;
 
-struct PreviewFrame
-{
-    std::vector<PreviewTankItem> tanks{};
-    std::vector<PreviewBoxItem> boxes{};
-    std::vector<PreviewLineItem> lines{};
-    glm::vec3 playerPos{0.0f};
-    bool playerAirborne{false};
-    float playerHeight{0.0f};
-    int playerHp{100};
-    int targetHp{100};
-    int targetMaxHp{100};
-    std::uint32_t totalTargetHits{0};
-    std::size_t activeProjectiles{0};
-    bool debugOverlay{true};
-    float zoomAlphaFade{0.0f};
-    glm::vec3 zoomTargetPos{0.0f, 1.0f, -10.0f};
-    CameraRequest cameraRequest{};
-    TrickshotHudState trickshot{};
-};
+struct PreviewFrame : shared::RenderFrameSnapshot {};
 
 struct AimCameraContext
 {
@@ -133,11 +129,18 @@ public:
     const TrickshotController& trickshot() const { return trickshot_; }
     float timeScale() const { return trickshot_.timeScale(); }
     std::uint32_t totalTargetHits() const { return totalTargetHits_; }
+    shared::MatchOutcome matchOutcome() const { return matchOutcome_; }
     bool debugOverlay() const { return debugOverlay_; }
 
+    std::vector<shared::FXEvent> consumeEffects();
     void clearFrameHits() { frameHits_.clear(); }
 
 private:
+    EntityId spawnEnemy(
+        const TankSpec& spec,
+        const glm::vec3& groundPos,
+        float bodyYawRad,
+        std::vector<glm::vec3> patrolWaypoints);
     EnemyEntity* findAliveEnemy(EntityId id);
     const EnemyEntity* findAliveEnemy(EntityId id) const;
     std::vector<TraceCollider> gatherColliders(bool interpolated, float alpha) const;
@@ -153,10 +156,15 @@ private:
     OBB rampDeckBox_{};
     OBB rampSupportBox_{};
     PropBody barricade_{};
+    struct Drum { EntityId id{}; OBB box{}; bool exploded{}; };
+    std::vector<Drum> drums_{};
+    void explodeDrum(Drum& drum);
+    void checkDrumContact(const TankEntity& tank, float dt);
 
     TankEntity player_{};
     std::vector<EnemyEntity> enemies_{};
     std::vector<Projectile> projectiles_{};
+    std::vector<shared::FXEvent> effects_{};
     std::vector<HitRecord> frameHits_{};
     std::vector<TraceCollider> displayedColliders_{};
     TrickshotController trickshot_{};
@@ -170,12 +178,18 @@ private:
 
     std::vector<ExplosionBurst> explosionBursts_{};
     glm::vec3 worldAimPoint_{0.0f, 0.9f, -10.0f};
+    glm::vec2 lastCursorPos_{640.0f, 360.0f};
     EntityId hoveredEnemyId_{kInvalidEntityId};
     EntityId nextEntityId_{1};
     std::uint32_t totalTargetHits_{0};
+    shared::MatchOutcome matchOutcome_{shared::MatchOutcome::Playing};
     bool debugOverlay_{true};
+    friend void runCp04UnitChecks();
+    friend void runCp05UnitChecks();
 };
 
 void runCp01UnitChecks();
 void runCp02UnitChecks();
+void runCp04UnitChecks();
+void runCp05UnitChecks();
 } // namespace game

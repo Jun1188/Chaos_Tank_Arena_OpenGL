@@ -11,11 +11,11 @@ namespace game
 {
 struct RampSurface
 {
-    float minX{3.6f};
-    float maxX{8.4f};
-    float startZ{6.5f};
-    float endZ{0.5f};
-    float topHeight{2.5f};
+    float minX{9.0f};
+    float maxX{14.5f};
+    float startZ{14.0f};
+    float endZ{6.5f};
+    float topHeight{2.8f};
 
     bool containsXZ(float x, float z) const
     {
@@ -60,27 +60,9 @@ struct TankSpec
 };
 
 TankSpec makeSandTankSpec();
+TankSpec makeHoverEnemySpec();
 
-struct TankPose
-{
-    glm::vec2 wheelSpinRad{0.0f};
-    glm::mat4 bodyWorld{1.0f};
-    glm::mat4 turretWorld{1.0f};
-    glm::mat4 barrelWorld{1.0f};
-
-    glm::mat4 bodyDraw{1.0f};
-    glm::mat4 turretDraw{1.0f};
-    glm::mat4 barrelDraw{1.0f};
-
-    OBB bodyOBB{};
-    OBB turretOBB{};
-    OBB barrelOBB{};
-
-    glm::vec3 barrelHingeWorld{0.0f};
-    glm::vec3 muzzleOrigin{0.0f};
-    glm::vec3 muzzleForward{0.0f, 0.0f, -1.0f};
-    glm::mat3 muzzleAxes{1.0f};
-};
+using shared::TankPose;
 
 struct Projectile
 {
@@ -131,6 +113,8 @@ public:
     bool tookOffThisTick() const { return tookOffThisTick_; }
     float heightAboveGround(const RampSurface* ramp = nullptr) const;
     float cooldownRemaining() const { return cooldownRemaining_; }
+    float driveBasisYaw() const { return driveBasisYaw_; }
+    float boostBlend() const { return boostBlend_; }
     const glm::vec3& position() const { return curr_.bodyPos; }
     const glm::vec3& velocity() const { return curr_.velocity; }
     const TankSpec& spec() const { return spec_; }
@@ -146,6 +130,7 @@ private:
         float bodyPitch{0.0f};
         float turretYaw{0.0f};
         float barrelPitch{0.0f};
+        float barrelRecoil{};
         glm::vec2 wheelSpinRad{0.0f};
         bool airborne{false};
         bool onRamp{false};

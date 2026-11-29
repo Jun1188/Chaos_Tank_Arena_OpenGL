@@ -6,6 +6,57 @@
 
 namespace game::Physics
 {
+bool contactOBB(const OBB& a, const OBB& b, glm::vec3& normal, float& depth)
+{
+    depth = std::numeric_limits<float>::max();
+    const glm::vec3 offset = a.center - b.center;
+    auto overlaps = [&](glm::vec3 axis) {
+        const float length = glm::length(axis);
+        if (length < 1e-5f)
+            return true;
+        axis /= length;
+        float radius = 0.0f;
+        for (int i = 0; i < 3; ++i)
+            radius += a.halfExtents[i] * std::abs(glm::dot(a.axes[i], axis)) +
+                      b.halfExtents[i] * std::abs(glm::dot(b.axes[i], axis));
+        const float distance = glm::dot(offset, axis);
+        const float penetration = radius - std::abs(distance);
+        if (penetration <= 0.0f)
+            return false;
+        if (penetration < depth)
+        {
+            depth = penetration;
+            normal = distance < 0.0f ? -axis : axis;
+        }
+        return true;
+    };
+    for (int i = 0; i < 3; ++i)
+    {
+        if (!overlaps(a.axes[i]) || !overlaps(b.axes[i]))
+            return false;
+        for (int j = 0; j < 3; ++j)
+            if (!overlaps(glm::cross(a.axes[i], b.axes[j])))
+                return false;
+    }
+    return true;
+}
+
+void applyImpulseAt(const OBB& body, float mass, const glm::vec3& point, const glm::vec3& impulse,
+    glm::vec3& worldVelocity, glm::vec3& localAngularVelocity)
+{
+    if (mass <= 0.0f)
+        return;
+    const glm::vec3 halfSq = body.halfExtents * body.halfExtents;
+    const glm::vec3 inertia = (mass / 7.5f) * glm::vec3{halfSq.y + halfSq.z, halfSq.x + halfSq.z, halfSq.x + halfSq.y};
+    worldVelocity += impulse / mass;
+    localAngularVelocity += (glm::transpose(body.axes) * glm::cross(point - body.center, impulse))
+        / glm::max(inertia, glm::vec3{0.001f});
+    const float speed = glm::length(worldVelocity);
+    const float spin = glm::length(localAngularVelocity);
+    if (speed > 38.0f) worldVelocity *= 38.0f / speed;
+    if (spin > 26.0f) localAngularVelocity *= 26.0f / spin;
+}
+
 bool intersectSegmentOBB(
     const glm::vec3& start,
     const glm::vec3& end,

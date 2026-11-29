@@ -87,77 +87,21 @@ void resolveRampSideAndBackWalls(
     }
 }
 
-void resolveSolidObstacles(
-    glm::vec3& bodyPos,
-    glm::vec3& velocity,
-    const glm::quat& bodyRot,
-    std::span<const OBB> obstacles)
+void resolveSolidObstacles(glm::vec3& bodyPos, glm::vec3& velocity, const glm::quat& rotation,
+    std::span<const OBB> obstacles, const TankSpec& spec)
 {
-    constexpr glm::vec3 kHullSphereOffsets[2]{
-        glm::vec3{0.0f, 0.52f, -0.52f},
-        glm::vec3{0.0f, 0.52f, 0.52f}};
-    constexpr float kSphereRadius = 0.98f;
-
-    for (int iter = 0; iter < 2; ++iter)
+    const auto axes = glm::mat3_cast(rotation);
+    for (int pass = 0; pass < 2; ++pass)
     {
-        for (const OBB& box : obstacles)
+        for (const OBB& obstacle : obstacles)
         {
-            const glm::mat3 invAxes = glm::transpose(box.axes);
-            for (const glm::vec3& localOff : kHullSphereOffsets)
-            {
-                const glm::vec3 sphereCenter = bodyPos + (bodyRot * localOff);
-                const glm::vec3 localP = invAxes * (sphereCenter - box.center);
-                const glm::vec3 localQ = glm::clamp(localP, -box.halfExtents, box.halfExtents);
-                const glm::vec3 localDiff = localP - localQ;
-                const float distSq = glm::dot(localDiff, localDiff);
-                if (distSq >= kSphereRadius * kSphereRadius)
-                    continue;
-
-                if (distSq > 1e-6f)
-                {
-                    const float dist = std::sqrt(distSq);
-                    const glm::vec3 worldNormal = (box.axes * localDiff) / dist;
-                    const float penetration = kSphereRadius - dist;
-
-                    if (worldNormal.y > 0.65f)
-                    {
-                        bodyPos.y += worldNormal.y * penetration;
-                        glm::vec2 awayXZ{bodyPos.x - box.center.x, bodyPos.z - box.center.z};
-                        const float awayLen = glm::length(awayXZ);
-                        awayXZ = (awayLen > 1e-4f) ? (awayXZ / awayLen) : glm::vec2{1.0f, 0.0f};
-                        bodyPos.x += awayXZ.x * (penetration * 0.85f + 0.03f);
-                        bodyPos.z += awayXZ.y * (penetration * 0.85f + 0.03f);
-                        velocity.x += awayXZ.x * 2.2f;
-                        velocity.z += awayXZ.y * 2.2f;
-                    }
-                    else
-                    {
-                        glm::vec3 horizN{worldNormal.x, 0.0f, worldNormal.z};
-                        const float horizLen = glm::length(horizN);
-                        horizN = (horizLen > 1e-4f) ? (horizN / horizLen) : glm::vec3{0.0f, 0.0f, 1.0f};
-                        bodyPos += horizN * penetration;
-                        const float vn = glm::dot(velocity, horizN);
-                        if (vn < 0.0f)
-                            velocity -= horizN * vn;
-                    }
-                }
-                else
-                {
-                    const float dx = box.halfExtents.x - std::abs(localP.x);
-                    const float dz = box.halfExtents.z - std::abs(localP.z);
-                    const glm::vec3 localAxis = (dx < dz)
-                        ? glm::vec3{(localP.x >= 0.0f) ? 1.0f : -1.0f, 0.0f, 0.0f}
-                        : glm::vec3{0.0f, 0.0f, (localP.z >= 0.0f) ? 1.0f : -1.0f};
-                    glm::vec3 worldPush = box.axes * localAxis;
-                    worldPush.y = 0.0f;
-                    const float pushLen = glm::length(worldPush);
-                    worldPush = (pushLen > 1e-4f) ? (worldPush / pushLen) : glm::vec3{0.0f, 0.0f, 1.0f};
-                    bodyPos += worldPush * (std::min(dx, dz) + kSphereRadius);
-                    const float vn = glm::dot(velocity, worldPush);
-                    if (vn < 0.0f)
-                        velocity -= worldPush * vn;
-                }
-            }
+            OBB hull{bodyPos + axes * spec.bodyLocalOffset, axes, spec.bodyHalfExtents};
+            glm::vec3 normal{};
+            float depth{};
+            if (!Physics::contactOBB(hull, obstacle, normal, depth))
+                continue;
+            bodyPos += normal * depth;
+            velocity -= normal * std::min(0.0f, glm::dot(velocity, normal));
         }
     }
 }
@@ -202,6 +146,28 @@ TankSpec makeSandTankSpec()
     spec.barrelHalfExtents = {0.115f, 0.115f, 1.026f};
     spec.barrelLocalOffset = {0.0f, 0.0f, -0.974f};
     spec.muzzleOffset = {0.0f, 0.0f, -2.01f};
+    return spec;
+}
+
+TankSpec makeHoverEnemySpec()
+{
+    // hover-enemy-v4.glb: +Z nose/sensor/barrel rotated 180 deg around Y to match -Z forward, hovering high (+2.25m).
+    TankSpec spec{};
+    spec.bodyHalfExtents = {1.32f, 0.46f, 1.16f};
+    spec.bodyLocalOffset = {0.0f, 1.80f, 0.06f};
+    spec.turretMount = {0.0f, 2.25f, 0.0f};
+    spec.turretHalfExtents = {1.56f, 0.62f, 1.15f};
+    spec.turretLocalOffset = {0.0f, 0.28f, 0.08f};
+    spec.barrelHinge = {0.0f, -0.596f, -0.62f};
+    spec.barrelHalfExtents = {0.18f, 0.18f, 0.74f};
+    spec.barrelLocalOffset = {0.0f, 0.0f, -0.745f};
+    spec.muzzleOffset = {0.0f, 0.0f, -1.50f};
+    spec.roadWheelRadius = 0.0f;
+    spec.moveSpeed = 6.2f;
+    spec.turnSpeedRad = 7.8f;
+    spec.fireCooldownSec = 1.65f;
+    spec.projectileSpeed = 26.0f;
+    spec.projectileDamage = 15;
     return spec;
 }
 
@@ -250,6 +216,7 @@ void TankEntity::reset(EntityId id, const glm::vec3& groundPos, float bodyYawRad
 void TankEntity::beginTick(float dt)
 {
     prev_ = curr_;
+    curr_.barrelRecoil *= std::exp(-15.0f * dt);
     cooldownRemaining_ = std::max(0.0f, cooldownRemaining_ - dt);
     tookOffThisTick_ = false;
 }
@@ -347,12 +314,13 @@ void TankEntity::applyFireRecoil(const glm::vec3& fireForward)
     if (!alive())
         return;
 
+    curr_.barrelRecoil = 0.28f;
     glm::vec3 recoilDir = -fireForward;
     const float len = glm::length(recoilDir);
     recoilDir = (len > 1e-4f) ? (recoilDir / len) : glm::vec3{0.0f, 0.0f, 1.0f};
 
-    std::uniform_real_distribution<float> kickJitterDist(0.90f, 1.18f);
-    std::uniform_real_distribution<float> wobbleDist(-1.8f, 1.8f);
+    std::uniform_real_distribution<float> kickJitterDist(0.92f, 1.24f);
+    std::uniform_real_distribution<float> wobbleDist(-3.2f, 3.2f);
     const float mult = kickJitterDist(rng_);
 
     const glm::vec3 recoilHoriz{recoilDir.x, 0.0f, recoilDir.z};
@@ -360,7 +328,8 @@ void TankEntity::applyFireRecoil(const glm::vec3& fireForward)
     const glm::vec3 recoilXZ = (horizLen > 1e-4f) ? (recoilHoriz / horizLen) : glm::vec3{0.0f, 0.0f, 1.0f};
 
     const glm::vec3 worldTorqueAxis = glm::cross(glm::vec3{0.0f, 1.0f, 0.0f}, recoilXZ);
-    const glm::vec3 localTorqueAxis = glm::inverse(curr_.bodyRot) * worldTorqueAxis;
+    glm::vec3 localTorqueAxis = glm::inverse(curr_.bodyRot) * worldTorqueAxis;
+    localTorqueAxis.z *= 1.60f; // Emphasize lateral-fire roll kick vs forward-fire nose-up pitch.
 
     if (curr_.airborne)
     {
@@ -368,22 +337,22 @@ void TankEntity::applyFireRecoil(const glm::vec3& fireForward)
         const float decay = std::pow(0.55f, static_cast<float>(airRecoilCount_));
         ++airRecoilCount_;
 
-        const float upAllowance = (curr_.bodyPos.y < 5.5f) ? (2.6f * decay * mult) : 0.0f;
-        curr_.velocity += recoilXZ * (10.5f * decay * mult) + glm::vec3{0.0f, upAllowance, 0.0f};
-        curr_.velocity.y = std::min(curr_.velocity.y, 12.0f);
-        curr_.angularVel += localTorqueAxis * (7.5f * decay * mult) +
+        const float upAllowance = (curr_.bodyPos.y < 6.5f) ? (3.6f * decay * mult) : 0.0f;
+        curr_.velocity += recoilXZ * (15.0f * decay * mult) + glm::vec3{0.0f, upAllowance, 0.0f};
+        curr_.velocity.y = std::min(curr_.velocity.y, 14.5f);
+        curr_.angularVel += localTorqueAxis * (14.0f * decay * mult) +
                             glm::vec3{wobbleDist(rng_), wobbleDist(rng_), wobbleDist(rng_)} * decay;
         recoilSettleActive_ = false;
         hullAlignActive_ = false;
     }
     else
     {
-        // Grounded recoil: hop slightly into mid-air + backward with nose-up/roll kick, then smoothly land back down.
+        // Grounded recoil: brisk mid-air hop + exaggerated comic pitch/roll kick, then smoothly land back down.
         curr_.velocity = glm::vec3{curr_.velocity.x * 0.35f, 0.0f, curr_.velocity.z * 0.35f} +
-                         recoilXZ * (5.4f * mult) +
-                         glm::vec3{0.0f, 4.1f * mult, 0.0f};
-        curr_.angularVel = localTorqueAxis * (3.2f * mult) +
-                           glm::vec3{wobbleDist(rng_) * 0.22f, wobbleDist(rng_) * 0.25f, wobbleDist(rng_) * 0.35f};
+                         recoilXZ * (8.5f * mult) +
+                         glm::vec3{0.0f, 6.0f * mult, 0.0f};
+        curr_.angularVel = localTorqueAxis * (7.5f * mult) +
+                           glm::vec3{wobbleDist(rng_) * 0.35f, wobbleDist(rng_) * 0.40f, wobbleDist(rng_) * 0.55f};
         curr_.bodyPos.y += 0.03f;
         curr_.airborne = true;
         curr_.onRamp = false;
@@ -401,22 +370,9 @@ void TankEntity::applyHitImpulse(const glm::vec3& hitPoint, const glm::vec3& imp
     const float len = glm::length(dir);
     dir = (len > 1e-4f) ? (dir / len) : glm::vec3{0.0f, 0.0f, -1.0f};
 
-    std::uniform_real_distribution<float> jitterDist(0.85f, 1.25f);
-    std::uniform_real_distribution<float> spinJitter(-2.2f, 2.2f);
-    const float mult = jitterDist(rng_);
-
-    const glm::vec3 lever = hitPoint - (curr_.bodyPos + glm::vec3{0.0f, spec_.bodyHalfExtents.y, 0.0f});
-    const glm::vec3 worldTorque = glm::cross(lever, dir);
-    const glm::vec3 localTorque = glm::inverse(curr_.bodyRot) * worldTorque;
-
-    const glm::vec3 dirXZ{dir.x, 0.0f, dir.z};
-    const float xzLen = glm::length(dirXZ);
-    const glm::vec3 flatDir = (xzLen > 1e-4f) ? (dirXZ / xzLen) : glm::vec3{0.0f, 0.0f, -1.0f};
-
-    curr_.velocity += flatDir * (9.5f * mult) + glm::vec3{0.0f, 6.8f * mult, 0.0f};
-    curr_.velocity.y = std::min(curr_.velocity.y, 12.5f);
-    curr_.angularVel += localTorque * (7.5f * mult) +
-                        glm::vec3{spinJitter(rng_), spinJitter(rng_), spinJitter(rng_)};
+    const OBB body = evaluatePose().bodyOBB;
+    Physics::applyImpulseAt(body, 1.0f, hitPoint, dir * 16.5f, curr_.velocity, curr_.angularVel);
+    curr_.velocity.y = std::min(20.0f, curr_.velocity.y + 8.5f);
     curr_.airborne = true;
     curr_.onRamp = false;
     recoilHopActive_ = false;
@@ -500,7 +456,7 @@ void TankEntity::applyDrive(
         const bool wasOnRamp = curr_.onRamp;
         const float bodyRadius = std::min(spec_.bodyHalfExtents.x, spec_.bodyHalfExtents.z);
         resolveRampSideAndBackWalls(candidatePos, groundVel, previousPos, wasOnRamp, bodyRadius, ramp);
-        resolveSolidObstacles(candidatePos, groundVel, curr_.bodyRot, solidObstacles);
+        resolveSolidObstacles(candidatePos, groundVel, curr_.bodyRot, solidObstacles, spec_);
         candidatePos.x = std::clamp(candidatePos.x, -arenaHalfExtent, arenaHalfExtent);
         candidatePos.z = std::clamp(candidatePos.z, -arenaHalfExtent, arenaHalfExtent);
 
@@ -614,12 +570,22 @@ void TankEntity::applyDrive(
     // Airborne: altitude-enhanced gravity + brisk descent so high jumps land quickly without dragging.
     const float airAccel = spec_.airControlAccel * glm::mix(1.0f, 1.45f, boostBlend_);
     curr_.velocity += moveDirXZ * (airAccel * dt);
+    if (boostActive && !recoilHopActive_)
+    {
+        const glm::vec3 lateral = glm::inverse(curr_.bodyRot) * moveDirXZ;
+        const float blend = 1.0f - std::exp(-3.4f * dt);
+        curr_.velocity.x = glm::mix(curr_.velocity.x, moveDirXZ.x * effectiveMoveSpeed, blend);
+        curr_.velocity.z = glm::mix(curr_.velocity.z, moveDirXZ.z * effectiveMoveSpeed, blend);
+        curr_.angularVel.z = glm::mix(curr_.angularVel.z, -lateral.x * 2.5f, blend);
+    }
 
     const float surfaceNow = ramp ? ramp->heightAt(curr_.bodyPos.x, curr_.bodyPos.z) : 0.0f;
     const float altitude = std::max(0.0f, curr_.bodyPos.y - surfaceNow);
     float effectiveGravity = spec_.gravity;
     if (altitude > 4.5f)
         effectiveGravity += (altitude - 4.5f) * 4.2f;
+    if (!recoilHopActive_ && altitude > 1.0f && std::abs(curr_.velocity.y) < 2.2f)
+        effectiveGravity *= 0.62f;
     if (curr_.velocity.y < 0.0f)
         effectiveGravity *= 1.35f;
 
@@ -629,7 +595,7 @@ void TankEntity::applyDrive(
     curr_.bodyPos += curr_.velocity * dt;
     const float bodyRadius = std::min(spec_.bodyHalfExtents.x, spec_.bodyHalfExtents.z);
     resolveRampSideAndBackWalls(curr_.bodyPos, curr_.velocity, previousPos, false, bodyRadius, ramp);
-    resolveSolidObstacles(curr_.bodyPos, curr_.velocity, curr_.bodyRot, solidObstacles);
+    resolveSolidObstacles(curr_.bodyPos, curr_.velocity, curr_.bodyRot, solidObstacles, spec_);
     curr_.bodyPos.x = std::clamp(curr_.bodyPos.x, -arenaHalfExtent, arenaHalfExtent);
     curr_.bodyPos.z = std::clamp(curr_.bodyPos.z, -arenaHalfExtent, arenaHalfExtent);
 
@@ -695,7 +661,7 @@ void TankEntity::applyDrive(
     if (curr_.bodyPos.y <= landingY + 1e-4f && curr_.velocity.y <= 0.0f)
     {
         resolveRampSideAndBackWalls(curr_.bodyPos, curr_.velocity, previousPos, false, bodyRadius, ramp);
-        resolveSolidObstacles(curr_.bodyPos, curr_.velocity, curr_.bodyRot, solidObstacles);
+        resolveSolidObstacles(curr_.bodyPos, curr_.velocity, curr_.bodyRot, solidObstacles, spec_);
         curr_.bodyPos.x = std::clamp(curr_.bodyPos.x, -arenaHalfExtent, arenaHalfExtent);
         curr_.bodyPos.z = std::clamp(curr_.bodyPos.z, -arenaHalfExtent, arenaHalfExtent);
 
@@ -784,6 +750,7 @@ TankPose TankEntity::evaluatePose(float alpha) const
     blended.bodyPitch = glm::mix(prev_.bodyPitch, curr_.bodyPitch, t);
     blended.turretYaw = lerpAngle(prev_.turretYaw, curr_.turretYaw, t);
     blended.barrelPitch = glm::mix(prev_.barrelPitch, curr_.barrelPitch, t);
+    blended.barrelRecoil = glm::mix(prev_.barrelRecoil, curr_.barrelRecoil, t);
     blended.wheelSpinRad = glm::mix(prev_.wheelSpinRad, curr_.wheelSpinRad, t);
     blended.airborne = curr_.airborne;
     blended.onRamp = curr_.onRamp;
@@ -808,7 +775,8 @@ TankPose TankEntity::evaluateFromState(const ControlState& state) const
     pose.barrelWorld =
         pose.turretWorld *
         glm::translate(glm::mat4{1.0f}, spec_.barrelHinge) *
-        glm::rotate(glm::mat4{1.0f}, state.barrelPitch, glm::vec3{1.0f, 0.0f, 0.0f});
+        glm::rotate(glm::mat4{1.0f}, state.barrelPitch, glm::vec3{1.0f, 0.0f, 0.0f}) *
+        glm::translate(glm::mat4{1.0f}, glm::vec3{0, 0, state.barrelRecoil});
 
     const glm::mat4 muzzleWorld =
         pose.barrelWorld * glm::translate(glm::mat4{1.0f}, spec_.muzzleOffset);

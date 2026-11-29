@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include "shared/RenderBridge.h"
+
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <span>
@@ -19,12 +21,7 @@ enum class PartKind : std::uint8_t
     Barrel,
 };
 
-struct OBB
-{
-    glm::vec3 center{0.0f};
-    glm::mat3 axes{1.0f};
-    glm::vec3 halfExtents{0.5f};
-};
+using shared::OBB;
 
 struct TraceCollider
 {
@@ -45,6 +42,11 @@ struct SegmentHit
 
 namespace Physics
 {
+// Normal points from the obstacle toward the moving box.
+bool contactOBB(const OBB& moving, const OBB& obstacle, glm::vec3& normal, float& depth);
+void applyImpulseAt(const OBB& body, float mass, const glm::vec3& point, const glm::vec3& impulse,
+    glm::vec3& worldVelocity, glm::vec3& localAngularVelocity);
+
 bool intersectSegmentOBB(
     const glm::vec3& start,
     const glm::vec3& end,

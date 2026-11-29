@@ -13,7 +13,15 @@
 #include <Application.inl>
 
 #include "game/ArenaScene.h"
+#include "game/GameHud.h"
 #include "game/TimeManager.h"
+#include "render/CameraController.h"
+#include "render/ParticleFx.h" // [render:particles]
+#include "render/DynamicLightPool.h" // [render:dynamiclight]
+#include "render/Skybox.h" // [render:skybox]
+#include "render/TexturedModelDemo.h" // [render:textured]
+#include "render/Bloom.h" // [render:bloom]
+#include "render/ShadowMap.h" // [render:shadow]
 #include "tmpBoxing/PreviewRenderer.h"
 
 namespace
@@ -23,7 +31,11 @@ struct RuntimeState
     game::InputBuffer input{};
     game::TimeManager timeManager{};
     game::ArenaScene scene{};
+    game::GameHud hud{};
     tmpBoxing::PreviewRenderer previewRenderer{};
+    render::Skybox skybox{}; // [render:skybox]
+    render::TexturedModelDemo texturedDemo{}; // [render:textured]
+    render::Bloom bloom{}; // [render:bloom]
     game::PreviewFrame latestFrame{};
     game::PresentedView presentedView{};
 
@@ -35,13 +47,27 @@ struct RuntimeState
     glm::vec3 mainCamPos{1.6f, 10.6f, 23.5f};
     glm::vec3 mainCamLookAt{0.0f, 0.9f, 6.2f};
     float mainCamFovDeg{45.0f};
+    render::CameraController cameraController{};
+    render::ParticleFx particleFx{}; // [render:particles]
+    render::DynamicLightPool dynamicLights{}; // [render:dynamiclight]
+    float trailTimer{};
+    float cameraKick{};
+    bool debugBurstHeld{};
+    bool prevZoomActive{false};
 
     bool middleMouseHeld{false};
     std::string lastWindowTitle{};
 
     void shutdown()
     {
+        hud.shutdown();
         previewRenderer.shutdown();
+        particleFx.Shutdown(); // [render:particles]
+        render::MainLightShadow().Shutdown(); // [render:shadow]
+        dynamicLights.Shutdown(); // [render:dynamiclight]
+        skybox.shutdown(); // [render:skybox]
+        texturedDemo.Shutdown(); // [render:textured]
+        bloom.Shutdown(); // [render:bloom]
     }
 };
 
@@ -90,6 +116,59 @@ void computeAimQuarterViewTarget(
         anchorPos.z + subtleTankOffset.z + fwd.z * leadDist};
 }
 
+// Fixed ticks own burst creation. Drawing another camera only reads the resulting pools.
+void updateFrameEffects(float rawDt)
+{
+    auto& runtime = g_Runtime;
+    auto& particles = runtime.particleFx.System();
+    const float scaledDt = rawDt * runtime.latestFrame.trickshot.timeScale;
+    particles.Update(scaledDt);
+    runtime.cameraKick *= std::exp(-18.0f * rawDt);
+    for (const auto& event : runtime.scene.consumeEffects())
+    {
+        render::FxKind kind = render::FxKind::ImpactSpark;
+        switch (event.kind)
+        {
+        case shared::FXKind::Fired:
+            kind = render::FxKind::MuzzleFlash;
+            runtime.dynamicLights.SpawnMuzzleFlash(event.position);
+            if (event.sourceId == runtime.scene.player().id())
+                runtime.cameraKick = 1.8f;
+            break;
+        case shared::FXKind::Explosion:
+        case shared::FXKind::HitTank:
+            kind = render::FxKind::Explosion;
+            runtime.dynamicLights.SpawnExplosion(event.position);
+            break;
+        case shared::FXKind::Landing:
+            kind = render::FxKind::Dust;
+            if (event.sourceId == runtime.scene.player().id())
+                runtime.cameraKick = std::max(runtime.cameraKick, 1.1f);
+            break;
+        case shared::FXKind::Impact: break;
+        }
+        particles.EmitBurst({kind, event.position, event.direction, event.scale});
+    }
+    runtime.trailTimer += scaledDt;
+    const bool emitSmoke = runtime.trailTimer >= 0.015f;
+    if (emitSmoke)
+        runtime.trailTimer = std::fmod(runtime.trailTimer, 0.015f);
+    for (const auto& shell : runtime.latestFrame.shells)
+    {
+        particles.AddBillboard(shell.position, 0.55f, {1, 0.8f, 0.4f, 1});
+        if (emitSmoke)
+            particles.EmitBurst({render::FxKind::Smoke, shell.position, -shell.velocity, 1.0f});
+    }
+    GLFWwindow* window = glfwGetCurrentContext();
+    const bool debugDown = window && glfwGetKey(window, GLFW_KEY_F11) == GLFW_PRESS;
+    if (debugDown && !runtime.debugBurstHeld)
+        particles.EmitBurst({render::FxKind::Explosion, runtime.latestFrame.playerPos +
+            runtime.scene.playerInterpolatedForwardXZ(1.0f) * 6.0f + glm::vec3{0, 0.5f, 0}, {0, 1, 0}, 1.5f});
+    runtime.debugBurstHeld = debugDown;
+    runtime.dynamicLights.Update(scaledDt);
+    runtime.dynamicLights.Upload();
+}
+
 void resetArenaCamera(Camera& cam)
 {
     const game::AimCameraContext ctx = g_Runtime.scene.cameraAimContext(0.0f);
@@ -101,6 +180,8 @@ void resetArenaCamera(Camera& cam)
     g_Runtime.smoothedAirHeight = 0.0f;
     g_Runtime.smoothedMotionSpread = 0.0f;
     g_Runtime.mainCamFovDeg = 45.0f;
+    g_Runtime.cameraController.Reset(g_Runtime.mainCamFovDeg);
+    g_Runtime.prevZoomActive = false;
     computeAimQuarterViewTarget(
         g_Runtime.quarterAnchorPos,
         ctx,
@@ -156,6 +237,14 @@ void Application::OnInit()
     g_Runtime.input.onCursorPos(m_MousePos.x, m_MousePos.y);
 
     g_Runtime.previewRenderer.init();
+    g_Runtime.hud.init();
+    g_Runtime.particleFx.Init(); // [render:particles]
+    render::MainLightShadow().Init(2048); // [render:shadow] 2048 depth map covering the whole arena.
+    render::MainLightShadow().SetCoverage(glm::vec3{0.0f, 1.5f, 0.0f}, 54.0f);
+    g_Runtime.dynamicLights.Init(); // [render:dynamiclight]
+    g_Runtime.skybox.init(); // [render:skybox]
+    g_Runtime.texturedDemo.Init(); // [render:textured]
+    g_Runtime.bloom.Init(static_cast<int>(m_ScreenSize.x), static_cast<int>(m_ScreenSize.y)); // [render:bloom]
     g_Runtime.input.reset();
     g_Runtime.timeManager.reset();
     g_Runtime.scene.reset();
@@ -163,7 +252,7 @@ void Application::OnInit()
     g_Runtime.latestFrame = g_Runtime.scene.buildFrame(0.0f);
 
     std::println(
-        "[CP02 Controls] WASD: 4-Way Move | r: Align Hull Pose & Forward Basis to Current Aim | R (Shift+R/F5): Scene Reset | Shift: Boost | Hold RMB: Zoom+Slow -> LMB: Fire | Hold LMB >=1.2s: Charge Zoom | B: Explosion Jump | F1: Debug | F2: QA | F3: QA-12 | ESC: Quit");
+        "[Controls] WASD: 4-Way Move | r: Align Hull Pose & Forward Basis | Shift+R / F5: Scene Reset | Shift: Boost | Hold RMB: Zoom+Slow -> LMB: Fire | Hold LMB >=1.2s: Charge Zoom | B: Explosion Jump | T / F1: Debug Boxes Toggle | F2: QA | F3: QA-12 | ESC: Quit");
 }
 
 void Application::OnKeyEvent(int key, int action, int mods)
@@ -174,10 +263,25 @@ void Application::OnKeyEvent(int key, int action, int mods)
         return;
     }
 
+    // [render:bloom] F6: toggle bloom, F7: tone map mode, F8: bloom-only view.
+    if (action == GLFW_PRESS && (key == GLFW_KEY_F6 || key == GLFW_KEY_F7 || key == GLFW_KEY_F8))
+    {
+        if (key == GLFW_KEY_F6) g_Runtime.bloom.ToggleEnabled();
+        if (key == GLFW_KEY_F7) g_Runtime.bloom.CycleToneMap();
+        if (key == GLFW_KEY_F8) g_Runtime.bloom.CycleDebugView();
+        return;
+    }
+
+    // [render:shadow] F9: toggle shadows, F10: PCF kernel 1x1/3x3/5x5.
+    if (render::MainLightShadow().HandleKey(key, action))
+        return;
+
     if (key == GLFW_KEY_F2 && action == GLFW_PRESS)
     {
         game::runCp01UnitChecks();
         game::runCp02UnitChecks();
+        game::runCp04UnitChecks();
+        game::runCp05UnitChecks();
         return;
     }
 
@@ -239,6 +343,10 @@ void Application::Update()
         {
             g_Runtime.input.reset();
             g_Runtime.timeManager.reset();
+            g_Runtime.trailTimer = g_Runtime.cameraKick = 0.0f;
+            g_Runtime.presentedView.valid = false;
+            g_Runtime.dynamicLights.Clear(); // [render:dynamiclight]
+            g_Runtime.particleFx.Reset(); // [render:particles]
             if (!m_Cameras.empty())
                 resetArenaCamera(m_Cameras[0]);
             break;
@@ -354,11 +462,28 @@ void Application::Update()
         g_Runtime.mainCamFovDeg);
 
     g_Runtime.latestFrame = g_Runtime.scene.buildFrame(renderAlpha);
+    g_Runtime.latestFrame.cursorPos = g_Runtime.input.peekCommand().cursorPos;
+    updateFrameEffects(clampedRawDt);
     g_Runtime.scene.clearFrameHits();
+
+    // Start FOV blend on trickshot zoom enter/exit (uses rawDt, unaffected by slow-mo).
+    game::CameraRequest camReq = g_Runtime.latestFrame.cameraRequest;
+    const game::TrickshotState zoomState = g_Runtime.latestFrame.trickshot.state;
+    const bool zoomIn = (zoomState == game::TrickshotState::TransitionIn || zoomState == game::TrickshotState::AimReady);
+    if (zoomIn != g_Runtime.prevZoomActive)
+    {
+        const game::TrickshotConfig& tsConfig = g_Runtime.scene.trickshot().config();
+        const float durationSec = zoomIn ? tsConfig.transitionInDurationSec : tsConfig.transitionOutDurationSec;
+        g_Runtime.cameraController.ZoomFrom(g_Runtime.cameraController.CurrentFov());
+        g_Runtime.cameraController.ZoomTo(zoomIn ? camReq.fovDeg : g_Runtime.mainCamFovDeg);
+        g_Runtime.cameraController.ZoomSpeed(1.0f / std::max(durationSec, 1e-4f));
+        g_Runtime.prevZoomActive = zoomIn;
+    }
+    g_Runtime.cameraController.Update(camReq, clampedRawDt);
+    camReq.fovDeg += g_Runtime.cameraKick;
 
     if (!m_Cameras.empty() && !g_Runtime.middleMouseHeld)
     {
-        const game::CameraRequest& camReq = g_Runtime.latestFrame.cameraRequest;
         if (camReq.active)
         {
             m_Cameras[0].PlaceAt(camReq.position);
@@ -368,20 +493,27 @@ void Application::Update()
         else
         {
             m_Cameras[0].PlaceAt(g_Runtime.mainCamPos);
-            m_Cameras[0].Zoom(g_Runtime.mainCamFovDeg);
+            m_Cameras[0].Zoom(camReq.fovDeg);
             m_Cameras[0].FocusAt(g_Runtime.mainCamLookAt);
         }
     }
 
     const auto& ts = g_Runtime.latestFrame.trickshot;
+    const std::string_view outcomeLabel =
+        (g_Runtime.latestFrame.matchOutcome == shared::MatchOutcome::Victory) ? "VICTORY"
+        : (g_Runtime.latestFrame.matchOutcome == shared::MatchOutcome::Defeat) ? "DEFEAT"
+        : "COMBAT";
     std::string nextTitle = std::format(
-        "Chaos Tank Arena [CP02] | Focus: {} | State: {} ({:.2f}x) | FOV: {:.0f} | Target HP: {}/{} | B:Jump RMB:Zoom LMB:Fire r:Hull R:Reset",
+        "Chaos Tank Arena | {} | HP: {}/{} | Enemies: {}/{} | Focus: {} | Zoom: {} ({:.2f}x, {:.0f}deg) | Shift+R:Reset",
+        outcomeLabel,
+        g_Runtime.latestFrame.playerHp,
+        g_Runtime.latestFrame.playerMaxHp,
+        g_Runtime.latestFrame.aliveEnemies,
+        g_Runtime.latestFrame.totalEnemies,
         ts.selectedTargetId == game::kInvalidEntityId ? std::string{"None"} : std::format("ID={}", ts.selectedTargetId),
         trickshotStateLabel(ts.state),
         ts.timeScale,
-        g_Runtime.latestFrame.cameraRequest.active ? g_Runtime.latestFrame.cameraRequest.fovDeg : g_Runtime.mainCamFovDeg,
-        g_Runtime.latestFrame.targetHp,
-        g_Runtime.latestFrame.targetMaxHp);
+        g_Runtime.cameraController.CurrentFov());
     if (nextTitle != g_Runtime.lastWindowTitle)
     {
         g_Runtime.lastWindowTitle = std::move(nextTitle);
@@ -393,6 +525,7 @@ void Application::Clear()
 {
     glClearColor(0.08f, 0.09f, 0.12f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    g_Runtime.bloom.BeginFrame(static_cast<int>(m_ScreenSize.x), static_cast<int>(m_ScreenSize.y)); // [render:bloom] 3D drawn after this goes to the HDR FBO.
 }
 
 void Application::Render(const glm::mat4& viewMatrix, const glm::mat4& projectionMatrix, int cameraIdx)
@@ -416,5 +549,21 @@ void Application::Render(const glm::mat4& viewMatrix, const glm::mat4& projectio
         g_Runtime.presentedView.valid = (vpW > 0 && vpH > 0 && winW > 0 && winH > 0);
     }
 
+    // [render:shadow] Light-view depth pass (once per frame on camera 0; restores FBO/viewport).
+    if (cameraIdx == 0)
+        render::MainLightShadow().RenderDepthPass([](const glm::mat4& lightView, const glm::mat4& lightProjection) {
+            g_Runtime.previewRenderer.drawShadowCasters(g_Runtime.latestFrame, lightView, lightProjection);
+        });
+
+    g_Runtime.skybox.draw(viewMatrix, projectionMatrix); // [render:skybox] Draw before other objects.
     g_Runtime.previewRenderer.draw(g_Runtime.latestFrame, viewMatrix, projectionMatrix);
+    g_Runtime.texturedDemo.Draw(viewMatrix, projectionMatrix); // [render:textured] multi-texture test cube
+    g_Runtime.particleFx.Draw(viewMatrix, projectionMatrix); // [render:particles] After opaque objects, depth write off.
+
+    // [render:bloom] All 3D drawing above this line, HUD below.
+    if (cameraIdx == static_cast<int>(m_Cameras.size()) - 1)
+    {
+        g_Runtime.bloom.EndFrame();
+        g_Runtime.hud.draw(g_Runtime.latestFrame, g_Runtime.presentedView);
+    }
 }

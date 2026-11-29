@@ -4,5 +4,22 @@
        <ClCompile Include="$(MSBuildThisFileDirectory)Example.cpp" />
        <ClInclude Include="$(MSBuildThisFileDirectory)Example.h" />
   -->
-  <ItemGroup />
+  <ItemGroup>
+    <ClCompile Include="$(MSBuildThisFileDirectory)Skybox.cpp" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)Skybox.h" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)Bloom.cpp" /> <!-- [render:bloom] -->
+    <ClInclude Include="$(MSBuildThisFileDirectory)Bloom.h" /> <!-- [render:bloom] -->
+    <ClCompile Include="$(MSBuildThisFileDirectory)DynamicLightPool.cpp" /> <!-- [render:dynamiclight] -->
+    <ClInclude Include="$(MSBuildThisFileDirectory)DynamicLightPool.h" /> <!-- [render:dynamiclight] -->
+    <ClCompile Include="$(MSBuildThisFileDirectory)ShadowMap.cpp" /> <!-- [render:shadow] -->
+    <ClInclude Include="$(MSBuildThisFileDirectory)ShadowMap.h" /> <!-- [render:shadow] -->
+    <ClCompile Include="$(MSBuildThisFileDirectory)TexturedModel.cpp" /> <!-- [render:textured] -->
+    <ClCompile Include="$(MSBuildThisFileDirectory)TexturedModelDemo.cpp" /> <!-- [render:textured] -->
+    <ClInclude Include="$(MSBuildThisFileDirectory)TexturedModel.h" /> <!-- [render:textured] -->
+    <ClInclude Include="$(MSBuildThisFileDirectory)TexturedModelDemo.h" /> <!-- [render:textured] -->
+    <ClCompile Include="$(MSBuildThisFileDirectory)ParticleSystem.cpp" /> <!-- [render:particles] -->
+    <ClCompile Include="$(MSBuildThisFileDirectory)ParticleFx.cpp" /> <!-- [render:particles] -->
+    <ClInclude Include="$(MSBuildThisFileDirectory)ParticleSystem.h" /> <!-- [render:particles] -->
+    <ClInclude Include="$(MSBuildThisFileDirectory)ParticleFx.h" /> <!-- [render:particles] -->
+  </ItemGroup>
 </Project>
