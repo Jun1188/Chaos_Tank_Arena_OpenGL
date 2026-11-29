@@ -240,6 +240,7 @@ void Application::OnInit()
     g_Runtime.hud.init();
     g_Runtime.particleFx.Init(); // [render:particles]
     render::MainLightShadow().Init(2048); // [render:shadow] 2048 depth map covering the whole arena.
+    render::MainLightShadow().SetCoverage(glm::vec3{0.0f, 1.5f, 0.0f}, 54.0f);
     g_Runtime.dynamicLights.Init(); // [render:dynamiclight]
     g_Runtime.skybox.init(); // [render:skybox]
     g_Runtime.texturedDemo.Init(); // [render:textured]
@@ -251,7 +252,7 @@ void Application::OnInit()
     g_Runtime.latestFrame = g_Runtime.scene.buildFrame(0.0f);
 
     std::println(
-        "[CP02 Controls] WASD: 4-Way Move | r: Align Hull Pose & Forward Basis to Current Aim | R (Shift+R/F5): Scene Reset | Shift: Boost | Hold RMB: Zoom+Slow -> LMB: Fire | Hold LMB >=1.2s: Charge Zoom | B: Explosion Jump | F1: Debug | F2: QA | F3: QA-12 | ESC: Quit");
+        "[Controls] WASD: 4-Way Move | r: Align Hull Pose & Forward Basis | Shift+R / F5: Scene Reset | Shift: Boost | Hold RMB: Zoom+Slow -> LMB: Fire | Hold LMB >=1.2s: Charge Zoom | B: Explosion Jump | T / F1: Debug Boxes Toggle | F2: QA | F3: QA-12 | ESC: Quit");
 }
 
 void Application::OnKeyEvent(int key, int action, int mods)

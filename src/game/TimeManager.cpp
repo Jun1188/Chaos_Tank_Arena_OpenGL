@@ -64,9 +64,7 @@ void InputBuffer::onKey(int key, int action, int mods)
         if (pressed)
         {
             const bool shiftActive = ((mods & GLFW_MOD_SHIFT) != 0) || shift_;
-            const bool capsActive = (mods & GLFW_MOD_CAPS_LOCK) != 0;
-            const bool isUppercaseR = (shiftActive != capsActive);
-            if (isUppercaseR)
+            if (shiftActive)
                 restartQueued_ = true;
             else
                 alignHullQueued_ = true;
@@ -76,6 +74,7 @@ void InputBuffer::onKey(int key, int action, int mods)
         if (pressed)
             restartQueued_ = true;
         break;
+    case GLFW_KEY_T:
     case GLFW_KEY_F1:
         if (pressed)
             toggleDebugQueued_ = true;

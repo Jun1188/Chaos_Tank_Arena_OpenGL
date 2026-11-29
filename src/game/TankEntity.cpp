@@ -151,11 +151,11 @@ TankSpec makeSandTankSpec()
 
 TankSpec makeHoverEnemySpec()
 {
-    // hover-enemy-v4.glb: +Z nose/sensor/barrel rotated 180 deg around Y to match -Z forward, hovering +1.00m above ground.
+    // hover-enemy-v4.glb: +Z nose/sensor/barrel rotated 180 deg around Y to match -Z forward, hovering high (+2.25m).
     TankSpec spec{};
     spec.bodyHalfExtents = {1.32f, 0.46f, 1.16f};
-    spec.bodyLocalOffset = {0.0f, 0.56f, 0.06f};
-    spec.turretMount = {0.0f, 1.00f, 0.0f};
+    spec.bodyLocalOffset = {0.0f, 1.80f, 0.06f};
+    spec.turretMount = {0.0f, 2.25f, 0.0f};
     spec.turretHalfExtents = {1.56f, 0.62f, 1.15f};
     spec.turretLocalOffset = {0.0f, 0.28f, 0.08f};
     spec.barrelHinge = {0.0f, -0.596f, -0.62f};
@@ -163,10 +163,10 @@ TankSpec makeHoverEnemySpec()
     spec.barrelLocalOffset = {0.0f, 0.0f, -0.745f};
     spec.muzzleOffset = {0.0f, 0.0f, -1.50f};
     spec.roadWheelRadius = 0.0f;
-    spec.moveSpeed = 5.4f;
+    spec.moveSpeed = 6.2f;
     spec.turnSpeedRad = 7.8f;
     spec.fireCooldownSec = 1.65f;
-    spec.projectileSpeed = 24.5f;
+    spec.projectileSpeed = 26.0f;
     spec.projectileDamage = 15;
     return spec;
 }
@@ -319,8 +319,8 @@ void TankEntity::applyFireRecoil(const glm::vec3& fireForward)
     const float len = glm::length(recoilDir);
     recoilDir = (len > 1e-4f) ? (recoilDir / len) : glm::vec3{0.0f, 0.0f, 1.0f};
 
-    std::uniform_real_distribution<float> kickJitterDist(0.90f, 1.18f);
-    std::uniform_real_distribution<float> wobbleDist(-1.8f, 1.8f);
+    std::uniform_real_distribution<float> kickJitterDist(0.92f, 1.24f);
+    std::uniform_real_distribution<float> wobbleDist(-3.2f, 3.2f);
     const float mult = kickJitterDist(rng_);
 
     const glm::vec3 recoilHoriz{recoilDir.x, 0.0f, recoilDir.z};
@@ -329,7 +329,7 @@ void TankEntity::applyFireRecoil(const glm::vec3& fireForward)
 
     const glm::vec3 worldTorqueAxis = glm::cross(glm::vec3{0.0f, 1.0f, 0.0f}, recoilXZ);
     glm::vec3 localTorqueAxis = glm::inverse(curr_.bodyRot) * worldTorqueAxis;
-    localTorqueAxis.z *= 1.35f; // Emphasize lateral-fire roll kick vs forward-fire nose-up pitch.
+    localTorqueAxis.z *= 1.60f; // Emphasize lateral-fire roll kick vs forward-fire nose-up pitch.
 
     if (curr_.airborne)
     {
@@ -337,22 +337,22 @@ void TankEntity::applyFireRecoil(const glm::vec3& fireForward)
         const float decay = std::pow(0.55f, static_cast<float>(airRecoilCount_));
         ++airRecoilCount_;
 
-        const float upAllowance = (curr_.bodyPos.y < 5.5f) ? (2.6f * decay * mult) : 0.0f;
-        curr_.velocity += recoilXZ * (10.5f * decay * mult) + glm::vec3{0.0f, upAllowance, 0.0f};
-        curr_.velocity.y = std::min(curr_.velocity.y, 12.0f);
-        curr_.angularVel += localTorqueAxis * (7.5f * decay * mult) +
+        const float upAllowance = (curr_.bodyPos.y < 6.5f) ? (3.6f * decay * mult) : 0.0f;
+        curr_.velocity += recoilXZ * (15.0f * decay * mult) + glm::vec3{0.0f, upAllowance, 0.0f};
+        curr_.velocity.y = std::min(curr_.velocity.y, 14.5f);
+        curr_.angularVel += localTorqueAxis * (14.0f * decay * mult) +
                             glm::vec3{wobbleDist(rng_), wobbleDist(rng_), wobbleDist(rng_)} * decay;
         recoilSettleActive_ = false;
         hullAlignActive_ = false;
     }
     else
     {
-        // Grounded recoil: hop slightly into mid-air + backward with nose-up/roll kick, then smoothly land back down.
+        // Grounded recoil: brisk mid-air hop + exaggerated comic pitch/roll kick, then smoothly land back down.
         curr_.velocity = glm::vec3{curr_.velocity.x * 0.35f, 0.0f, curr_.velocity.z * 0.35f} +
-                         recoilXZ * (5.4f * mult) +
-                         glm::vec3{0.0f, 4.1f * mult, 0.0f};
-        curr_.angularVel = localTorqueAxis * (3.2f * mult) +
-                           glm::vec3{wobbleDist(rng_) * 0.22f, wobbleDist(rng_) * 0.25f, wobbleDist(rng_) * 0.35f};
+                         recoilXZ * (8.5f * mult) +
+                         glm::vec3{0.0f, 6.0f * mult, 0.0f};
+        curr_.angularVel = localTorqueAxis * (7.5f * mult) +
+                           glm::vec3{wobbleDist(rng_) * 0.35f, wobbleDist(rng_) * 0.40f, wobbleDist(rng_) * 0.55f};
         curr_.bodyPos.y += 0.03f;
         curr_.airborne = true;
         curr_.onRamp = false;
@@ -371,8 +371,8 @@ void TankEntity::applyHitImpulse(const glm::vec3& hitPoint, const glm::vec3& imp
     dir = (len > 1e-4f) ? (dir / len) : glm::vec3{0.0f, 0.0f, -1.0f};
 
     const OBB body = evaluatePose().bodyOBB;
-    Physics::applyImpulseAt(body, 1.0f, hitPoint, dir * 9.5f, curr_.velocity, curr_.angularVel);
-    curr_.velocity.y = std::min(12.5f, curr_.velocity.y + 5.5f);
+    Physics::applyImpulseAt(body, 1.0f, hitPoint, dir * 16.5f, curr_.velocity, curr_.angularVel);
+    curr_.velocity.y = std::min(20.0f, curr_.velocity.y + 8.5f);
     curr_.airborne = true;
     curr_.onRamp = false;
     recoilHopActive_ = false;

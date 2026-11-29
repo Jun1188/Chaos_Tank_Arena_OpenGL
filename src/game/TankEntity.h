@@ -11,11 +11,11 @@ namespace game
 {
 struct RampSurface
 {
-    float minX{3.6f};
-    float maxX{8.4f};
-    float startZ{6.5f};
-    float endZ{0.5f};
-    float topHeight{2.5f};
+    float minX{9.0f};
+    float maxX{14.5f};
+    float startZ{14.0f};
+    float endZ{6.5f};
+    float topHeight{2.8f};
 
     bool containsXZ(float x, float z) const
     {

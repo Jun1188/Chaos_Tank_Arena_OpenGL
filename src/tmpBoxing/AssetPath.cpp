@@ -35,12 +35,12 @@ std::filesystem::path resolveRepoPath(std::string_view repoRelativePath)
 
     if (const std::filesystem::path exeDir = executableDirectory(); !exeDir.empty())
     {
-        const std::filesystem::path besideExe = (exeDir / rel).lexically_normal();
+        std::filesystem::path besideExe = (exeDir / rel).lexically_normal();
         ec.clear();
         if (std::filesystem::exists(besideExe, ec) && !ec)
             return besideExe.make_preferred();
 
-        const std::filesystem::path repoFromExe = (exeDir / "../../.." / rel).lexically_normal();
+        std::filesystem::path repoFromExe = (exeDir / "../../.." / rel).lexically_normal();
         ec.clear();
         if (std::filesystem::exists(repoFromExe, ec) && !ec)
             return repoFromExe.make_preferred();

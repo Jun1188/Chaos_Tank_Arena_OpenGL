@@ -47,14 +47,14 @@ void applyImpulseAt(const OBB& body, float mass, const glm::vec3& point, const g
     if (mass <= 0.0f)
         return;
     const glm::vec3 halfSq = body.halfExtents * body.halfExtents;
-    const glm::vec3 inertia = (mass / 3.0f) * glm::vec3{halfSq.y + halfSq.z, halfSq.x + halfSq.z, halfSq.x + halfSq.y};
+    const glm::vec3 inertia = (mass / 7.5f) * glm::vec3{halfSq.y + halfSq.z, halfSq.x + halfSq.z, halfSq.x + halfSq.y};
     worldVelocity += impulse / mass;
     localAngularVelocity += (glm::transpose(body.axes) * glm::cross(point - body.center, impulse))
         / glm::max(inertia, glm::vec3{0.001f});
     const float speed = glm::length(worldVelocity);
     const float spin = glm::length(localAngularVelocity);
-    if (speed > 28.0f) worldVelocity *= 28.0f / speed;
-    if (spin > 14.0f) localAngularVelocity *= 14.0f / spin;
+    if (speed > 38.0f) worldVelocity *= 38.0f / speed;
+    if (spin > 26.0f) localAngularVelocity *= 26.0f / spin;
 }
 
 bool intersectSegmentOBB(
