@@ -46,12 +46,23 @@ bool PreviewRenderer::init()
 
     glEnable(GL_DEPTH_TEST);
 
-    const std::string vsPath = resolveRepoPathString(
-        "framework/local/ComputerGraphics/ComputerGraphics/shaders/1_opengl_basics/projectionView.vs");
-    const std::string fsPath = resolveRepoPathString(
-        "framework/local/ComputerGraphics/ComputerGraphics/shaders/1_opengl_basics/uniformColor.fs");
-    const std::string transparentFsPath = resolveRepoPathString(
-        "framework/local/ComputerGraphics/ComputerGraphics/shaders/1_opengl_basics/transparentColor.fs");
+    const auto resolveBasicShader = [](std::string_view frameworkPath, std::string_view packagedFallback)
+    {
+        const std::string primary = resolveRepoPathString(frameworkPath);
+        if (std::filesystem::exists(primary))
+            return primary;
+        return resolveRepoPathString(packagedFallback);
+    };
+
+    const std::string vsPath = resolveBasicShader(
+        "framework/local/ComputerGraphics/ComputerGraphics/shaders/1_opengl_basics/projectionView.vs",
+        "assets/shaders/basics/projectionView.vs");
+    const std::string fsPath = resolveBasicShader(
+        "framework/local/ComputerGraphics/ComputerGraphics/shaders/1_opengl_basics/uniformColor.fs",
+        "assets/shaders/basics/uniformColor.fs");
+    const std::string transparentFsPath = resolveBasicShader(
+        "framework/local/ComputerGraphics/ComputerGraphics/shaders/1_opengl_basics/transparentColor.fs",
+        "assets/shaders/basics/transparentColor.fs");
     const std::string cubePath = resolveRepoPathString("assets/boxing/cube.obj");
 
     shader_ = std::make_unique<Shader>(vsPath, fsPath);
