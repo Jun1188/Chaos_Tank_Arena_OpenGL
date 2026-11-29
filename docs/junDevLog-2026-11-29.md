@@ -47,3 +47,10 @@ Codex 세션 중단 시점에 `dcd5e4e`(CP03 원격 푸시 및 PR #2 생성)와 
 2. **`Release | x64` — CP07 외부 경로 패키징 확인**
    - `build/x64/Release/`의 `ChaosTankArena.exe`, `glew32.dll`, `assimp-vc145-mt.dll`과 저장소 `assets/` 폴더만 별도 한글 경로 폴더에 복사해 실행(`framework/local` 없는 상태)
    - 두 판 연속 플레이(`Shift+R` 재시작 포함) 후 탄환·포커스·슬로우·FX 잔류 없이 `ESC`로 정상 종료되는지 확인
+
+---
+
+## 4. `main` 병합 및 11/29 실플레이 피드백 기반 후속 계획 갱신
+
+- `509c342`(물리 토크·`96m` 아레나·호버 부양 `+2.25m`·`r`/`T` 조작 조정) 반영 후 `main@d5c36da`로 PR #2 병합 완료.
+- 실플레이 피드백(코믹 반발·포신 반동 추가 강화, `Easing.h` 기반 점프 착지 이질감 완화, 조작감·마우스 상하 포신·`Space`/`Shift+Space` 키 매핑 개편, 폭발 모션 뼈대, 아레나 맵 디자인 및 진입–종료 플레이루프 완성)을 [GAMEPLAY_IMPLEMENTATION_PLAN.md](GAMEPLAY_IMPLEMENTATION_PLAN.md#cp065)의 **`CP06.5`** 절로 갱신 반영했다.
