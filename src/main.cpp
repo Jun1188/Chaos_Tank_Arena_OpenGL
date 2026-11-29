@@ -13,6 +13,7 @@
 #include <Application.inl>
 
 #include "game/ArenaScene.h"
+#include "game/GameHud.h"
 #include "game/TimeManager.h"
 #include "render/CameraController.h"
 #include "render/ParticleFx.h" // [render:particles]
@@ -30,6 +31,7 @@ struct RuntimeState
     game::InputBuffer input{};
     game::TimeManager timeManager{};
     game::ArenaScene scene{};
+    game::GameHud hud{};
     tmpBoxing::PreviewRenderer previewRenderer{};
     render::Skybox skybox{}; // [render:skybox]
     render::TexturedModelDemo texturedDemo{}; // [render:textured]
@@ -58,6 +60,7 @@ struct RuntimeState
 
     void shutdown()
     {
+        hud.shutdown();
         previewRenderer.shutdown();
         particleFx.Shutdown(); // [render:particles]
         render::MainLightShadow().Shutdown(); // [render:shadow]
@@ -234,6 +237,7 @@ void Application::OnInit()
     g_Runtime.input.onCursorPos(m_MousePos.x, m_MousePos.y);
 
     g_Runtime.previewRenderer.init();
+    g_Runtime.hud.init();
     g_Runtime.particleFx.Init(); // [render:particles]
     render::MainLightShadow().Init(2048); // [render:shadow] 2048 depth map covering the whole arena.
     g_Runtime.dynamicLights.Init(); // [render:dynamiclight]
@@ -457,6 +461,7 @@ void Application::Update()
         g_Runtime.mainCamFovDeg);
 
     g_Runtime.latestFrame = g_Runtime.scene.buildFrame(renderAlpha);
+    g_Runtime.latestFrame.cursorPos = g_Runtime.input.peekCommand().cursorPos;
     updateFrameEffects(clampedRawDt);
     g_Runtime.scene.clearFrameHits();
 
@@ -556,5 +561,8 @@ void Application::Render(const glm::mat4& viewMatrix, const glm::mat4& projectio
 
     // [render:bloom] All 3D drawing above this line, HUD below.
     if (cameraIdx == static_cast<int>(m_Cameras.size()) - 1)
+    {
         g_Runtime.bloom.EndFrame();
+        g_Runtime.hud.draw(g_Runtime.latestFrame, g_Runtime.presentedView);
+    }
 }

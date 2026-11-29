@@ -2,7 +2,10 @@
 
 uniform vec3 objectColor;
 uniform float objectAlpha;
+uniform sampler2D u_BaseMap;
+uniform int u_HasBaseMap;
 in vec3 WorldNormal;
+in vec2 TexCoord;
 out vec4 FragColor;
 
 // ---- [render:shadow] shared block (same code in assets/shaders/shadow/shadowReceiverBox.fs) ----
@@ -78,10 +81,14 @@ vec3 AccumulateDynamicLights(vec3 worldPos, vec3 normal, vec3 albedo)
 
 void main()
 {
+    vec3 texLinear = (u_HasBaseMap != 0)
+        ? pow(max(texture(u_BaseMap, TexCoord).rgb, vec3(0.0)), vec3(2.2))
+        : vec3(1.0);
+    vec3 albedo = objectColor * texLinear;
     vec3 lightDirection = normalize(vec3(-0.5, 1.0, 0.7));
     float diffuse = max(dot(normalize(WorldNormal), lightDirection), 0.0);
     diffuse *= 1.0 - ComputeShadow(LightSpacePos, WorldNormal); // [render:shadow]
-    vec3 linearColor = objectColor * (0.42 + 0.58 * diffuse);
-    linearColor += AccumulateDynamicLights(WorldPos, normalize(WorldNormal), objectColor); // [render:dynamiclight]
+    vec3 linearColor = albedo * (0.42 + 0.58 * diffuse);
+    linearColor += AccumulateDynamicLights(WorldPos, normalize(WorldNormal), albedo); // [render:dynamiclight]
     FragColor = vec4(pow(max(linearColor, vec3(0.0)), vec3(1.0 / 2.2)), objectAlpha);
 }

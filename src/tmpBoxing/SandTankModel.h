@@ -27,16 +27,33 @@ public:
     SandTankModel(const SandTankModel&) = delete;
     SandTankModel& operator=(const SandTankModel&) = delete;
     bool load(const std::string& path, const std::string& vertexPath, const std::string& fragmentPath);
-    bool ready() const { return program_ != 0; }
+    bool loadHoverEnemy(const std::string& path, const std::string& vertexPath, const std::string& fragmentPath);
+    bool loadStaticProp(
+        const std::string& path,
+        const std::string& vertexPath,
+        const std::string& fragmentPath,
+        const glm::mat4& localRootTransform = glm::mat4{1.0f});
+    bool ready() const { return program_ != 0 && !nodes_.empty(); }
     void draw(const game::TankPose& pose, const glm::vec3& tint,
         const glm::mat4& view, const glm::mat4& projection,
         float alpha = 1.0f, TankRenderFilter filter = TankRenderFilter::All);
+    void drawStatic(const glm::mat4& worldMatrix, const glm::vec3& tint,
+        const glm::mat4& view, const glm::mat4& projection,
+        float alpha = 1.0f);
 
 private:
+    enum class RigMode : std::uint8_t
+    {
+        SandTank = 0,
+        HoverEnemy,
+        StaticProp,
+    };
+
     struct Part
     {
         Mesh mesh;
         glm::vec3 color{1.0f};
+        unsigned int baseTexture{0};
     };
 
     struct Node
@@ -47,8 +64,14 @@ private:
         std::vector<Part> parts{};
     };
 
+    bool buildProgram(const std::string& vertexPath, const std::string& fragmentPath);
+    void releaseGpu();
     void appendNode(const aiNode& node, const aiScene& scene, int parent);
+    RigMode rigMode_{RigMode::SandTank};
+    glm::mat4 localRootTransform_{1.0f};
     unsigned int program_{0};
+    unsigned int fallbackWhiteTex_{0};
+    std::vector<unsigned int> ownedTextures_{};
     std::vector<Node> nodes_{};
     std::vector<glm::mat4> worlds_{};
 };

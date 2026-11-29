@@ -2,6 +2,7 @@
 
 #include "game/Physics.h"
 
+#include <algorithm>
 #include <glm/glm.hpp>
 #include <span>
 
@@ -86,6 +87,12 @@ public:
     bool isRightMouseZoom() const { return isZoomActive() && zoomSource_ == ZoomTriggerSource::RightMouse; }
     bool isLeftHoldZoom() const { return isZoomActive() && zoomSource_ == ZoomTriggerSource::LeftHold; }
     bool lmbHoldReachedThreshold() const { return lmbHoldSec_ >= config_.lmbZoomHoldThresholdSec; }
+    float chargeProgress() const
+    {
+        if (isLeftHoldZoom())
+            return 1.0f;
+        return std::clamp(lmbHoldSec_ / std::max(config_.lmbZoomHoldThresholdSec, 1e-4f), 0.0f, 1.0f);
+    }
 
     EntityId selectedTargetId() const { return selectedTargetId_; }
     TrickshotState state() const { return state_; }

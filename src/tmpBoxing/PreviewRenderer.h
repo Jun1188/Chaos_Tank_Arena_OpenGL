@@ -33,6 +33,10 @@ private:
     std::unique_ptr<Shader> shadowBoxShader_{}; // [render:shadow]
     std::unique_ptr<Model> cubeModel_{};
     std::unique_ptr<SandTankModel> tankModel_{};
+    std::unique_ptr<SandTankModel> hoverEnemyModel_{};
+    std::unique_ptr<SandTankModel> barrelIntactModel_{};
+    std::unique_ptr<SandTankModel> barrelDamagedModel_{};
+    std::unique_ptr<SandTankModel> projectileModel_{};
     unsigned int lineVao_{0};
     unsigned int lineVbo_{0};
     bool initialized_{false};

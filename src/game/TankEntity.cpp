@@ -149,6 +149,28 @@ TankSpec makeSandTankSpec()
     return spec;
 }
 
+TankSpec makeHoverEnemySpec()
+{
+    // hover-enemy-v4.glb: +Z nose/sensor/barrel rotated 180 deg around Y to match -Z forward, hovering +1.00m above ground.
+    TankSpec spec{};
+    spec.bodyHalfExtents = {1.32f, 0.46f, 1.16f};
+    spec.bodyLocalOffset = {0.0f, 0.56f, 0.06f};
+    spec.turretMount = {0.0f, 1.00f, 0.0f};
+    spec.turretHalfExtents = {1.56f, 0.62f, 1.15f};
+    spec.turretLocalOffset = {0.0f, 0.28f, 0.08f};
+    spec.barrelHinge = {0.0f, -0.596f, -0.62f};
+    spec.barrelHalfExtents = {0.18f, 0.18f, 0.74f};
+    spec.barrelLocalOffset = {0.0f, 0.0f, -0.745f};
+    spec.muzzleOffset = {0.0f, 0.0f, -1.50f};
+    spec.roadWheelRadius = 0.0f;
+    spec.moveSpeed = 5.4f;
+    spec.turnSpeedRad = 7.8f;
+    spec.fireCooldownSec = 1.65f;
+    spec.projectileSpeed = 24.5f;
+    spec.projectileDamage = 15;
+    return spec;
+}
+
 glm::quat TankEntity::buildBodyRotation(float yaw, float pitch) const
 {
     const glm::quat qYaw = glm::angleAxis(yaw, glm::vec3{0.0f, 1.0f, 0.0f});

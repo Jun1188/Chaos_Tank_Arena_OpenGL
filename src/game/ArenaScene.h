@@ -178,6 +178,7 @@ private:
 
     std::vector<ExplosionBurst> explosionBursts_{};
     glm::vec3 worldAimPoint_{0.0f, 0.9f, -10.0f};
+    glm::vec2 lastCursorPos_{640.0f, 360.0f};
     EntityId hoveredEnemyId_{kInvalidEntityId};
     EntityId nextEntityId_{1};
     std::uint32_t totalTargetHits_{0};

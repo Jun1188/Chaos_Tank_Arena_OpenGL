@@ -73,6 +73,20 @@ struct TrickshotHudState
     float maxAimPitchRad{0.32f};
 };
 
+enum class TankModelKind : std::uint8_t
+{
+    SandTank = 0,
+    HoverEnemy,
+};
+
+enum class BoxModelKind : std::uint8_t
+{
+    Box = 0,
+    BarrelIntact,
+    BarrelDamaged,
+    ProjectileFallback,
+};
+
 struct PreviewBoxItem
 {
     glm::mat4 worldMatrix{1.0f};
@@ -82,6 +96,7 @@ struct PreviewBoxItem
     bool keepOpaqueInZoom{false};
     glm::vec3 worldCenter{0.0f};
     float boundingRadius{0.5f};
+    BoxModelKind modelKind{BoxModelKind::Box};
 };
 
 struct PreviewLineItem
@@ -99,6 +114,7 @@ struct PreviewTankItem
     bool isZoomTarget{false};
     glm::vec3 worldCenter{0.0f};
     float boundingRadius{1.8f};
+    TankModelKind modelKind{TankModelKind::SandTank};
 };
 
 struct ShellView
@@ -149,6 +165,9 @@ struct RenderFrameSnapshot
     glm::vec3 impactPoint{};
     bool canHitEnemy{};
     bool hasImpact{};
+    float boostRatio{0.0f};
+    float chargeProgress{0.0f};
+    glm::vec2 cursorPos{640.0f, 360.0f};
     CameraRequest cameraRequest{};
     TrickshotHudState trickshot{};
 };

@@ -80,10 +80,11 @@ void appendTankPreview(
     bool isPlayer,
     bool isZoomTarget,
     bool selectedHighlight,
-    const glm::vec3& materialTint)
+    const glm::vec3& materialTint,
+    shared::TankModelKind modelKind)
 {
-    const float tankRadius = glm::length(pose.bodyOBB.halfExtents);
-    frame.tanks.push_back({pose, materialTint, isPlayer, isZoomTarget, pose.bodyOBB.center, tankRadius});
+    const float tankRadius = std::max(glm::length(pose.bodyOBB.halfExtents), glm::length(pose.turretOBB.halfExtents));
+    frame.tanks.push_back({pose, materialTint, isPlayer, isZoomTarget, pose.turretOBB.center, tankRadius, modelKind});
 
     frame.boxes.push_back({pose.bodyDraw, baseColor, false, true, isZoomTarget, pose.bodyOBB.center, glm::length(pose.bodyOBB.halfExtents)});
     frame.boxes.push_back({pose.turretDraw, baseColor * 1.18f, false, true, isZoomTarget, pose.turretOBB.center, glm::length(pose.turretOBB.halfExtents)});
@@ -464,12 +465,7 @@ void ArenaScene::reset()
     player_.reset(playerId, glm::vec3{0.0f, 0.0f, 10.0f}, 0.0f, tankSpec);
 
     enemies_.clear();
-    TankSpec enemySpec = tankSpec;
-    enemySpec.moveSpeed = 5.2f;
-    enemySpec.turnSpeedRad = 7.5f;
-    enemySpec.fireCooldownSec = 1.65f;
-    enemySpec.projectileSpeed = 24.5f;
-    enemySpec.projectileDamage = 15;
+    const TankSpec enemySpec = makeHoverEnemySpec();
     spawnEnemy(
         enemySpec,
         glm::vec3{-3.8f, 0.0f, -10.5f},
@@ -625,6 +621,8 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
     }
 
     const bool playerCanAct = (matchOutcome_ == shared::MatchOutcome::Playing) && player_.alive();
+    if (cmd.hasMouseAim)
+        lastCursorPos_ = cmd.cursorPos;
 
     // RMB press: pick target and immediately enter zoom + slow (works on both ground and airborne).
     if (playerCanAct && cmd.selectTargetRequested)
@@ -1311,11 +1309,40 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
     frame.trickshot = trickshot_.hudState();
     frame.zoomAlphaFade = trickshot_.zoomAlphaFade();
     frame.zoomTargetPos = trickshot_.zoomFocusPoint();
+    frame.boostRatio = player_.boostBlend();
+    frame.chargeProgress = trickshot_.chargeProgress();
+    frame.cursorPos = lastCursorPos_;
 
     for (const Drum& drum : drums_)
+    {
         if (!drum.exploded)
-            frame.boxes.push_back({makeOBBDrawMatrix(drum.box), {0.88f, 0.20f, 0.08f}, false, false, false,
-                drum.box.center, glm::length(drum.box.halfExtents)});
+        {
+            frame.boxes.push_back({
+                makeOBBDrawMatrix(drum.box),
+                {0.92f, 0.56f, 0.34f},
+                false,
+                false,
+                false,
+                drum.box.center,
+                glm::length(drum.box.halfExtents),
+                shared::BoxModelKind::BarrelIntact});
+        }
+        else
+        {
+            OBB debris = drum.box;
+            debris.halfExtents *= glm::vec3{1.08f, 0.52f, 1.08f};
+            debris.center.y = debris.halfExtents.y;
+            frame.boxes.push_back({
+                makeOBBDrawMatrix(debris),
+                {0.58f, 0.44f, 0.34f},
+                false,
+                false,
+                false,
+                debris.center,
+                glm::length(debris.halfExtents),
+                shared::BoxModelKind::BarrelDamaged});
+        }
+    }
     const OBB barricadeOBB = barricade_.toOBB(alpha);
     frame.boxes.push_back({makeOBBDrawMatrix(floorBox_), glm::vec3{0.22f, 0.25f, 0.29f}, false, false, true, floorBox_.center, 0.0f});
     frame.boxes.push_back({makeOBBDrawMatrix(rampDeckBox_), glm::vec3{0.76f, 0.56f, 0.22f}, false, false, false, rampDeckBox_.center, glm::length(rampDeckBox_.halfExtents)});
@@ -1346,27 +1373,32 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
         true,
         false,
         false,
-        glm::vec3{1.0f});
+        glm::vec3{1.0f},
+        shared::TankModelKind::SandTank);
 
     for (const EnemyEntity& enemy : enemies_)
     {
         const float hpRatio = (enemy.tank.maxHp() > 0)
             ? static_cast<float>(enemy.tank.hp()) / static_cast<float>(enemy.tank.maxHp())
             : 0.0f;
-        const glm::vec3 enemyColor = enemy.tank.alive()
+        const glm::vec3 enemyBoxColor = enemy.tank.alive()
             ? glm::mix(glm::vec3{0.95f, 0.55f, 0.18f}, glm::vec3{0.82f, 0.24f, 0.24f}, hpRatio)
             : glm::vec3{0.32f, 0.32f, 0.34f};
+        const glm::vec3 enemyModelTint = enemy.tank.alive()
+            ? glm::mix(glm::vec3{1.35f, 0.58f, 0.36f}, glm::vec3{1.0f, 1.0f, 1.0f}, hpRatio)
+            : glm::vec3{0.35f, 0.35f, 0.38f};
         const bool isSelected = enemy.tank.alive() && (enemy.id == trickshot_.selectedTargetId());
 
         appendTankPreview(
             frame,
             enemy.tank.evaluatePose(alpha),
-            enemyColor,
+            enemyBoxColor,
             debugOverlay_ && enemy.tank.alive(),
             false,
             isSelected,
             isSelected,
-            enemyColor);
+            enemyModelTint,
+            shared::TankModelKind::HoverEnemy);
 
         if (isSelected && debugOverlay_)
         {
@@ -1400,7 +1432,15 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
         const glm::mat4 projDraw =
             glm::translate(glm::mat4{1.0f}, renderPos) *
             glm::scale(glm::mat4{1.0f}, glm::vec3{0.30f});
-        frame.boxes.push_back({projDraw, glm::vec3{0.96f, 0.14f, 0.12f}, false, false, true, renderPos, 0.30f});
+        frame.boxes.push_back({
+            projDraw,
+            glm::vec3{0.96f, 0.14f, 0.12f},
+            false,
+            false,
+            true,
+            renderPos,
+            0.30f,
+            shared::BoxModelKind::ProjectileFallback});
     }
 
     return frame;

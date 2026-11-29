@@ -60,6 +60,7 @@ struct TankSpec
 };
 
 TankSpec makeSandTankSpec();
+TankSpec makeHoverEnemySpec();
 
 using shared::TankPose;
 
