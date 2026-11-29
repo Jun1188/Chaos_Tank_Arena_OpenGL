@@ -23,11 +23,14 @@ public:
 
     bool init();
     void draw(const game::PreviewFrame& frame, const glm::mat4& view, const glm::mat4& projection);
+    // [render:shadow] depth-only pass: draws opaque tanks/boxes from the light
+    void drawShadowCasters(const game::PreviewFrame& frame, const glm::mat4& lightView, const glm::mat4& lightProjection);
     void shutdown();
 
 private:
     std::unique_ptr<Shader> shader_{};
     std::unique_ptr<Shader> transparentShader_{};
+    std::unique_ptr<Shader> shadowBoxShader_{}; // [render:shadow]
     std::unique_ptr<Model> cubeModel_{};
     std::unique_ptr<SandTankModel> tankModel_{};
     unsigned int lineVao_{0};

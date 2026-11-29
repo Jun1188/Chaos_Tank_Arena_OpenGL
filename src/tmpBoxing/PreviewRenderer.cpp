@@ -2,10 +2,12 @@
 
 #include "tmpBoxing/AssetPath.h"
 #include "tmpBoxing/SandTankModel.h"
+#include "render/ShadowMap.h" // [render:shadow]
 
 #include <Model.h>
 #include <Shader.h>
 #include <gl/glew.h>
+#include <filesystem>
 #include <iostream>
 #include <print>
 #include <string>
@@ -56,6 +58,12 @@ bool PreviewRenderer::init()
     shader_ = std::make_unique<Shader>(vsPath, fsPath);
     transparentShader_ = std::make_unique<Shader>(vsPath, transparentFsPath);
     cubeModel_ = std::make_unique<Model>(cubePath);
+
+    // [render:shadow] shadow receiver for opaque boxes (falls back to shader_ if files are missing)
+    const std::string shadowBoxVs = resolveRepoPathString("assets/shaders/shadow/shadowReceiverBox.vs");
+    const std::string shadowBoxFs = resolveRepoPathString("assets/shaders/shadow/shadowReceiverBox.fs");
+    if (std::filesystem::exists(shadowBoxVs) && std::filesystem::exists(shadowBoxFs))
+        shadowBoxShader_ = std::make_unique<Shader>(shadowBoxVs, shadowBoxFs);
 
     tankModel_ = std::make_unique<SandTankModel>();
     tankModel_->load(
@@ -124,9 +132,12 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
         }
     }
 
-    shader_->Bind();
-    shader_->SetUniform("view", view);
-    shader_->SetUniform("projection", projection);
+    // [render:shadow] opaque boxes use the shadow receiver shader (same uniforms as uniformColor)
+    Shader& opaqueBoxShader = shadowBoxShader_ ? *shadowBoxShader_ : *shader_;
+    opaqueBoxShader.Bind();
+    opaqueBoxShader.SetUniform("view", view);
+    opaqueBoxShader.SetUniform("projection", projection);
+    render::MainLightShadow().ApplyUniforms();
 
     bool wireActive = false;
     for (const game::PreviewBoxItem& box : frame.boxes)
@@ -143,8 +154,8 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
             wireActive = box.wireframe;
         }
 
-        shader_->SetUniform("model", box.worldMatrix);
-        shader_->SetUniform("objectColor", box.color);
+        opaqueBoxShader.SetUniform("model", box.worldMatrix); // [render:shadow]
+        opaqueBoxShader.SetUniform("objectColor", box.color); // [render:shadow]
 
         for (Mesh& mesh : meshes)
         {
@@ -282,6 +293,36 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
     }
 }
 
+// [render:shadow] begin: shadow casters for render::ShadowMap::RenderDepthPass
+void PreviewRenderer::drawShadowCasters(const game::PreviewFrame& frame, const glm::mat4& lightView, const glm::mat4& lightProjection)
+{
+    if (!initialized_ || !shader_ || !cubeModel_)
+        return;
+
+    const bool tankGlbReady = (tankModel_ && tankModel_->ready());
+    if (tankGlbReady)
+    {
+        for (const game::PreviewTankItem& tank : frame.tanks)
+            tankModel_->draw(tank.pose, tank.tint, lightView, lightProjection, 1.0f, TankRenderFilter::All);
+    }
+
+    shader_->Bind();
+    shader_->SetUniform("view", lightView);
+    shader_->SetUniform("projection", lightProjection);
+    for (const game::PreviewBoxItem& box : frame.boxes)
+    {
+        if (box.wireframe || (box.tankFallback && tankGlbReady))
+            continue;
+        shader_->SetUniform("model", box.worldMatrix);
+        for (Mesh& mesh : cubeModel_->Meshes())
+        {
+            mesh.Bind();
+            glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(mesh.m_Indices.size()), GL_UNSIGNED_INT, nullptr);
+        }
+    }
+}
+// [render:shadow] end
+
 void PreviewRenderer::shutdown()
 {
     if (lineVbo_ != 0)
@@ -297,6 +338,7 @@ void PreviewRenderer::shutdown()
     tankModel_.reset();
     cubeModel_.reset();
     transparentShader_.reset();
+    shadowBoxShader_.reset(); // [render:shadow]
     shader_.reset();
     initialized_ = false;
 }

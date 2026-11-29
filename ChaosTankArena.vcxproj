@@ -49,6 +49,8 @@
     </Manifest>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="src\render\ExternalRenderBackend.cpp" />
+    <ClCompile Include="src\render\CameraController.cpp" />
     <ClCompile Include="src\main.cpp" />
     <ClCompile Include="$(ArenaFrameworkDir)src\Animation.cpp" />
     <ClCompile Include="$(ArenaFrameworkDir)src\Camera.cpp" />
@@ -59,6 +61,11 @@
     <ClCompile Include="$(ArenaFrameworkDir)src\Timeline.cpp" />
     <ClCompile Include="$(ArenaFrameworkDir)src\Transform.cpp" />
     <FrameworkDll Include="$(ArenaFrameworkDir)glew32.dll;$(ArenaFrameworkDir)$(AssimpLibrary).dll" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="src\render\ExternalRenderBackend.h" />
+    <ClInclude Include="src\render\CameraController.h" />
+    <ClInclude Include="src\render\Easing.h" />
   </ItemGroup>
   <Import Project="src\game\Sources.props" />
   <Import Project="src\render\Sources.props" />

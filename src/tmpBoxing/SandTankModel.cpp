@@ -1,4 +1,5 @@
 ﻿#include "tmpBoxing/SandTankModel.h"
+#include "render/ShadowMap.h" // [render:shadow]
 
 #include <assimp/Importer.hpp>
 #include <assimp/material.h>
@@ -197,6 +198,7 @@ void SandTankModel::draw(const game::TankPose& pose, const glm::vec3& tint,
     if (!ready())
         return;
     glUseProgram(program_);
+    render::MainLightShadow().ApplyUniforms(); // [render:shadow]
     glUniformMatrix4fv(glGetUniformLocation(program_, "view"), 1, GL_FALSE, glm::value_ptr(view));
     glUniformMatrix4fv(glGetUniformLocation(program_, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
     const int modelLocation = glGetUniformLocation(program_, "model");
