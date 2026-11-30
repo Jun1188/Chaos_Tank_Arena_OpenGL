@@ -82,7 +82,8 @@ struct PropBody
         float dt,
         const RampSurface* ramp = nullptr,
         std::span<const glm::vec3> tankPositions = {},
-        float arenaHalfExtent = 23.0f);
+        float arenaHalfExtent = 23.0f,
+        std::span<const OBB> solidObstacles = {});
 };
 
 using shared::PreviewBoxItem;
@@ -132,6 +133,7 @@ public:
     std::uint32_t totalTargetHits() const { return totalTargetHits_; }
     shared::MatchOutcome matchOutcome() const { return matchOutcome_; }
     bool debugOverlay() const { return debugOverlay_; }
+    glm::vec3 clipCameraToWalls(const glm::vec3& anchor, const glm::vec3& desired) const;
 
     std::vector<shared::FXEvent> consumeEffects();
     void clearFrameHits() { frameHits_.clear(); }
@@ -152,6 +154,7 @@ private:
     glm::vec3 traceAimRay(
         const glm::vec3& origin, const glm::vec3& direction, EntityId* outHoveredEnemyId = nullptr) const;
     void firePlayerCannon(bool ignoreCooldown);
+    void queueShot(const TankEntity& tank, Projectile projectile, float effectScale);
     void stepProjectiles(float dt);
 
     OBB floorBox_{};
@@ -159,8 +162,19 @@ private:
     OBB rampDeckBox_{};
     OBB rampSupportBox_{};
     PropBody barricade_{};
-    struct Drum { EntityId id{}; OBB box{}; bool exploded{}; };
+    std::vector<OBB> walls_{};
+    enum class DrumPhase { Intact, Primed, Blast, Debris };
+    struct Drum
+    {
+        EntityId id{};
+        OBB box{};
+        DrumPhase phase{DrumPhase::Intact};
+        float phaseElapsed{};
+        bool solid() const { return phase == DrumPhase::Intact || phase == DrumPhase::Primed; }
+    };
     std::vector<Drum> drums_{};
+    void primeDrum(Drum& drum);
+    void updateDrums(float dt);
     void explodeDrum(Drum& drum);
     void checkDrumContact(const TankEntity& tank, float dt);
 

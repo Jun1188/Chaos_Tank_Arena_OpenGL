@@ -111,6 +111,8 @@ void updateManualCamera(float rawDt)
     runtime.mainCamPos = pivot - aim * (10.0f + runtime.smoothedAirHeight * 0.22f
         + runtime.smoothedMotionSpread) + right * 0.9f;
     runtime.mainCamPos.y = std::max(runtime.mainCamPos.y, 1.25f);
+    runtime.mainCamPos = runtime.scene.clipCameraToWalls(
+        ctx.playerPos + glm::vec3{0.0f, 1.65f, 0.0f}, runtime.mainCamPos);
     runtime.mainCamLookAt = runtime.mainCamPos + aim * 22.0f;
 }
 
@@ -133,8 +135,14 @@ void updateFrameEffects(float rawDt)
             if (event.sourceId == runtime.scene.player().id())
                 runtime.cameraKick = 3.2f;
             break;
-        case shared::FXKind::Explosion:
+        case shared::FXKind::Takeoff:
+            runtime.cameraKick = std::max(runtime.cameraKick, event.scale);
+            [[fallthrough]];
         case shared::FXKind::HitTank:
+            if (event.targetId == runtime.scene.player().id())
+                runtime.cameraKick = std::max(runtime.cameraKick, 2.0f);
+            [[fallthrough]];
+        case shared::FXKind::Explosion:
             kind = render::FxKind::Explosion;
             runtime.dynamicLights.SpawnExplosion(event.position);
             break;
@@ -385,7 +393,9 @@ void Application::Update()
     {
         if (camReq.active)
         {
-            m_Cameras[0].PlaceAt(camReq.position);
+            const glm::vec3 playerAnchor = g_Runtime.scene.playerInterpolatedPosition(renderAlpha)
+                + glm::vec3{0.0f, 1.65f, 0.0f};
+            m_Cameras[0].PlaceAt(g_Runtime.scene.clipCameraToWalls(playerAnchor, camReq.position));
             m_Cameras[0].Zoom(camReq.fovDeg);
             m_Cameras[0].FocusAt(camReq.lookAt);
         }

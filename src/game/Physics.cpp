@@ -57,6 +57,28 @@ void applyImpulseAt(const OBB& body, float mass, const glm::vec3& point, const g
     if (spin > 26.0f) localAngularVelocity *= 26.0f / spin;
 }
 
+void resolveSolidContacts(OBB moving, glm::vec3& position, glm::vec3& velocity,
+    std::span<const OBB> obstacles, float restitution)
+{
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        for (const OBB& obstacle : obstacles)
+        {
+            glm::vec3 normal{};
+            float depth{};
+            if (!contactOBB(moving, obstacle, normal, depth))
+                continue;
+
+            const glm::vec3 correction = normal * depth;
+            moving.center += correction;
+            position += correction;
+            const float incomingSpeed = glm::dot(velocity, normal);
+            if (incomingSpeed < 0.0f)
+                velocity -= (1.0f + restitution) * incomingSpeed * normal;
+        }
+    }
+}
+
 bool intersectSegmentOBB(
     const glm::vec3& start,
     const glm::vec3& end,

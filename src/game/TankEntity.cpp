@@ -104,22 +104,11 @@ void resolveRampSideAndBackWalls(
 }
 
 void resolveSolidObstacles(glm::vec3& bodyPos, glm::vec3& velocity, const glm::quat& rotation,
-    std::span<const OBB> obstacles, const TankSpec& spec)
+    std::span<const OBB> obstacles, const TankSpec& spec, float restitution = 0.0f)
 {
     const auto axes = glm::mat3_cast(rotation);
-    for (int pass = 0; pass < 2; ++pass)
-    {
-        for (const OBB& obstacle : obstacles)
-        {
-            OBB hull{bodyPos + axes * spec.bodyLocalOffset, axes, spec.bodyHalfExtents};
-            glm::vec3 normal{};
-            float depth{};
-            if (!Physics::contactOBB(hull, obstacle, normal, depth))
-                continue;
-            bodyPos += normal * depth;
-            velocity -= normal * std::min(0.0f, glm::dot(velocity, normal));
-        }
-    }
+    const OBB hull{bodyPos + axes * spec.bodyLocalOffset, axes, spec.bodyHalfExtents};
+    Physics::resolveSolidContacts(hull, bodyPos, velocity, obstacles, restitution);
 }
 
 float minBodyYAboveSurface(const glm::quat& rot, const TankSpec& spec)
@@ -630,7 +619,7 @@ void TankEntity::applyDrive(
     curr_.bodyPos += curr_.velocity * dt;
     const float bodyRadius = std::min(spec_.bodyHalfExtents.x, spec_.bodyHalfExtents.z);
     resolveRampSideAndBackWalls(curr_.bodyPos, curr_.velocity, previousPos, false, bodyRadius, ramp);
-    resolveSolidObstacles(curr_.bodyPos, curr_.velocity, curr_.bodyRot, solidObstacles, spec_);
+    resolveSolidObstacles(curr_.bodyPos, curr_.velocity, curr_.bodyRot, solidObstacles, spec_, 0.24f);
     curr_.bodyPos.x = std::clamp(curr_.bodyPos.x, -arenaHalfExtent, arenaHalfExtent);
     curr_.bodyPos.z = std::clamp(curr_.bodyPos.z, -arenaHalfExtent, arenaHalfExtent);
 

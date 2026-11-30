@@ -123,7 +123,7 @@ struct ShellView
     glm::vec3 velocity{};
 };
 
-enum class FXKind { Fired, HitTank, Impact, Explosion, Landing };
+enum class FXKind { Fired, HitTank, Impact, Explosion, Landing, Takeoff };
 
 enum class MatchOutcome : std::uint8_t
 {
@@ -139,6 +139,7 @@ struct FXEvent
     glm::vec3 direction{0.0f, 1.0f, 0.0f};
     float scale{1.0f};
     std::uint32_t sourceId{};
+    std::uint32_t targetId{};
 };
 
 struct RenderFrameSnapshot
