@@ -9,6 +9,22 @@ namespace game
 {
 namespace
 {
+constexpr float kBarrelReturnSeconds = 0.26f;
+constexpr float kBarrelTravel = 0.55f;
+constexpr float kMaxAirRiseSpeed = 17.5f;
+
+float smoothProgress(float t)
+{
+    return t * t * (3.0f - 2.0f * t);
+}
+
+float barrelReturnWeight(float t)
+{
+    const float phase = glm::pi<float>() * 1.8f * t;
+    const float sinc = phase < 1e-5f ? 1.0f : std::sin(phase) / phase;
+    return sinc * std::exp(-2.6f * t) * (1.0f - t);
+}
+
 float wrapAnglePi(float angle)
 {
     while (angle > glm::pi<float>())
@@ -196,6 +212,8 @@ void TankEntity::reset(EntityId id, const glm::vec3& groundPos, float bodyYawRad
     prev_ = curr_;
     hp_ = spec_.maxHp;
     cooldownRemaining_ = 0.0f;
+    barrelReturnTime_ = kBarrelReturnSeconds;
+    landingStartHeight_ = landingAlignment_ = 0.0f;
     tookOffThisTick_ = false;
     airRecoilCount_ = 0;
     recoilHopActive_ = false;
@@ -216,7 +234,8 @@ void TankEntity::reset(EntityId id, const glm::vec3& groundPos, float bodyYawRad
 void TankEntity::beginTick(float dt)
 {
     prev_ = curr_;
-    curr_.barrelRecoil *= std::exp(-15.0f * dt);
+    barrelReturnTime_ = std::min(kBarrelReturnSeconds, barrelReturnTime_ + dt);
+    curr_.barrelRecoil = kBarrelTravel * barrelReturnWeight(barrelReturnTime_ / kBarrelReturnSeconds);
     cooldownRemaining_ = std::max(0.0f, cooldownRemaining_ - dt);
     tookOffThisTick_ = false;
 }
@@ -255,6 +274,7 @@ void TankEntity::resetHullToAim(const glm::vec3& aimForwardXZ)
     groundRollActive_ = false;
     recoilSettleActive_ = false;
 
+    landingStartHeight_ = landingAlignment_ = 0.0f;
     hullAlignActive_ = true;
     hullAlignElapsed_ = 0.0f;
     hullAlignStartYaw_ = curr_.bodyYaw;
@@ -263,7 +283,7 @@ void TankEntity::resetHullToAim(const glm::vec3& aimForwardXZ)
     driveBasisYaw_ = hullAlignTargetYaw_;
 }
 
-void TankEntity::triggerExplosionJump(const glm::vec3& horizontalDirXZ)
+void TankEntity::triggerExplosionJump(const glm::vec3& horizontalDirXZ, bool enhanced)
 {
     if (!alive())
         return;
@@ -276,8 +296,8 @@ void TankEntity::triggerExplosionJump(const glm::vec3& horizontalDirXZ)
         baseDir = glm::vec3{-std::sin(curr_.bodyYaw), 0.0f, -std::cos(curr_.bodyYaw)};
 
     std::uniform_real_distribution<float> angleJitterDist(-0.90f, 0.90f);
-    std::uniform_real_distribution<float> horizSpeedDist(4.5f, 9.5f);
-    std::uniform_real_distribution<float> upSpeedDist(11.5f, 14.5f);
+    std::uniform_real_distribution<float> horizSpeedDist(6.0f, 10.5f);
+    std::uniform_real_distribution<float> upSpeedDist(14.5f, 16.0f);
     std::uniform_real_distribution<float> pitchSpinDist(5.0f, 10.0f);
     std::uniform_real_distribution<float> yawSpinDist(-6.5f, 6.5f);
     std::uniform_real_distribution<float> rollSpinDist(4.5f, 9.5f);
@@ -286,7 +306,7 @@ void TankEntity::triggerExplosionJump(const glm::vec3& horizontalDirXZ)
     const float jitter = angleJitterDist(rng_);
     const float c = std::cos(jitter);
     const float s = std::sin(jitter);
-    const glm::vec3 launchDir{
+    const glm::vec3 randomizedDir{
         baseDir.x * c - baseDir.z * s,
         0.0f,
         baseDir.x * s + baseDir.z * c};
@@ -294,7 +314,9 @@ void TankEntity::triggerExplosionJump(const glm::vec3& horizontalDirXZ)
     const float pitchSign = signDist(rng_) == 0 ? 1.0f : -1.0f;
     const float rollSign = signDist(rng_) == 0 ? 1.0f : -1.0f;
 
-    curr_.velocity = launchDir * horizSpeedDist(rng_) + glm::vec3{0.0f, upSpeedDist(rng_), 0.0f};
+    const glm::vec3 carry{curr_.velocity.x, 0.0f, curr_.velocity.z};
+    const glm::vec3 launch = enhanced ? baseDir * 18.5f : randomizedDir * horizSpeedDist(rng_);
+    curr_.velocity = carry * 0.35f + launch + glm::vec3{0.0f, upSpeedDist(rng_), 0.0f};
     curr_.angularVel = glm::vec3{
         pitchSign * pitchSpinDist(rng_),
         yawSpinDist(rng_),
@@ -306,6 +328,7 @@ void TankEntity::triggerExplosionJump(const glm::vec3& horizontalDirXZ)
     recoilSettleActive_ = false;
     hullAlignActive_ = false;
     airRecoilCount_ = 0;
+    landingStartHeight_ = landingAlignment_ = 0.0f;
     tookOffThisTick_ = true;
 }
 
@@ -314,7 +337,9 @@ void TankEntity::applyFireRecoil(const glm::vec3& fireForward)
     if (!alive())
         return;
 
-    curr_.barrelRecoil = 0.28f;
+    barrelReturnTime_ = 0.0f;
+    curr_.barrelRecoil = kBarrelTravel;
+    landingStartHeight_ = landingAlignment_ = 0.0f;
     glm::vec3 recoilDir = -fireForward;
     const float len = glm::length(recoilDir);
     recoilDir = (len > 1e-4f) ? (recoilDir / len) : glm::vec3{0.0f, 0.0f, 1.0f};
@@ -338,8 +363,8 @@ void TankEntity::applyFireRecoil(const glm::vec3& fireForward)
         ++airRecoilCount_;
 
         const float upAllowance = (curr_.bodyPos.y < 6.5f) ? (3.6f * decay * mult) : 0.0f;
-        curr_.velocity += recoilXZ * (15.0f * decay * mult) + glm::vec3{0.0f, upAllowance, 0.0f};
-        curr_.velocity.y = std::min(curr_.velocity.y, 14.5f);
+        curr_.velocity += recoilXZ * (18.0f * decay * mult) + glm::vec3{0.0f, upAllowance, 0.0f};
+        curr_.velocity.y = std::min(curr_.velocity.y, kMaxAirRiseSpeed);
         curr_.angularVel += localTorqueAxis * (14.0f * decay * mult) +
                             glm::vec3{wobbleDist(rng_), wobbleDist(rng_), wobbleDist(rng_)} * decay;
         recoilSettleActive_ = false;
@@ -349,9 +374,9 @@ void TankEntity::applyFireRecoil(const glm::vec3& fireForward)
     {
         // Grounded recoil: brisk mid-air hop + exaggerated comic pitch/roll kick, then smoothly land back down.
         curr_.velocity = glm::vec3{curr_.velocity.x * 0.35f, 0.0f, curr_.velocity.z * 0.35f} +
-                         recoilXZ * (8.5f * mult) +
-                         glm::vec3{0.0f, 6.0f * mult, 0.0f};
-        curr_.angularVel = localTorqueAxis * (7.5f * mult) +
+                         recoilXZ * (10.0f * mult) +
+                         glm::vec3{0.0f, 6.8f * mult, 0.0f};
+        curr_.angularVel = localTorqueAxis * (9.0f * mult) +
                            glm::vec3{wobbleDist(rng_) * 0.35f, wobbleDist(rng_) * 0.40f, wobbleDist(rng_) * 0.55f};
         curr_.bodyPos.y += 0.03f;
         curr_.airborne = true;
@@ -371,8 +396,12 @@ void TankEntity::applyHitImpulse(const glm::vec3& hitPoint, const glm::vec3& imp
     dir = (len > 1e-4f) ? (dir / len) : glm::vec3{0.0f, 0.0f, -1.0f};
 
     const OBB body = evaluatePose().bodyOBB;
-    Physics::applyImpulseAt(body, 1.0f, hitPoint, dir * 16.5f, curr_.velocity, curr_.angularVel);
-    curr_.velocity.y = std::min(20.0f, curr_.velocity.y + 8.5f);
+    Physics::applyImpulseAt(body, 1.0f, hitPoint, dir * 21.0f, curr_.velocity, curr_.angularVel);
+    curr_.velocity.y = std::min(kMaxAirRiseSpeed, curr_.velocity.y + 10.5f);
+    const float spinSpeed = glm::length(curr_.angularVel);
+    if (spinSpeed > 20.0f)
+        curr_.angularVel *= 20.0f / spinSpeed;
+    landingStartHeight_ = landingAlignment_ = 0.0f;
     curr_.airborne = true;
     curr_.onRamp = false;
     recoilHopActive_ = false;
@@ -388,7 +417,8 @@ void TankEntity::applyDrive(
     float dt,
     const RampSurface* ramp,
     std::span<const OBB> solidObstacles,
-    float arenaHalfExtent)
+    float arenaHalfExtent,
+    const glm::vec3* playerForwardXZ)
 {
     if (!alive())
         return;
@@ -400,9 +430,10 @@ void TankEntity::applyDrive(
     boostBlend_ += (boostTarget - boostBlend_) * std::clamp(dt * (boostActive ? 10.0f : 7.0f), 0.0f, 1.0f);
     const float effectiveMoveSpeed = spec_.moveSpeed * glm::mix(1.0f, spec_.boostSpeedMultiplier, boostBlend_);
 
-    // WASD uses the hull home forward basis set at spawn or when 'r' resets hull pose to aim point.
-    // Pressing W itself does NOT chase the live mouse aim point unless 'r' was pressed.
-    const glm::vec3 basisFwd{-std::sin(driveBasisYaw_), 0.0f, -std::cos(driveBasisYaw_)};
+    // AI uses the hull home basis. Player movement follows the live mouse direction.
+    const glm::vec3 basisFwd = playerForwardXZ
+        ? *playerForwardXZ
+        : glm::vec3{-std::sin(driveBasisYaw_), 0.0f, -std::cos(driveBasisYaw_)};
     const glm::vec3 basisRight = glm::normalize(glm::cross(basisFwd, glm::vec3{0.0f, 1.0f, 0.0f}));
 
     glm::vec3 moveDirXZ = basisFwd * moveForwardInput + basisRight * moveRightInput;
@@ -413,7 +444,9 @@ void TankEntity::applyDrive(
     }
     else if (boostActive)
     {
-        moveDirXZ = glm::vec3{-std::sin(curr_.bodyYaw), 0.0f, -std::cos(curr_.bodyYaw)};
+        moveDirXZ = playerForwardXZ
+            ? basisFwd
+            : glm::vec3{-std::sin(curr_.bodyYaw), 0.0f, -std::cos(curr_.bodyYaw)};
         moveInputLen = 1.0f;
     }
     else
@@ -439,7 +472,8 @@ void TankEntity::applyDrive(
         }
         else if (moveInputLen > 1e-4f)
         {
-            const float desiredYaw = std::atan2(-moveDirXZ.x, -moveDirXZ.z);
+            const glm::vec3 hullForward = playerForwardXZ ? basisFwd : moveDirXZ;
+            const float desiredYaw = std::atan2(-hullForward.x, -hullForward.z);
             const float yawDelta = wrapAnglePi(desiredYaw - curr_.bodyYaw);
             const float maxStep = spec_.turnSpeedRad * dt;
             curr_.bodyYaw = wrapAnglePi(curr_.bodyYaw + std::clamp(yawDelta, -maxStep, maxStep));
@@ -488,6 +522,7 @@ void TankEntity::applyDrive(
             recoilSettleActive_ = false;
             hullAlignActive_ = false;
             airRecoilCount_ = 0;
+            landingStartHeight_ = landingAlignment_ = 0.0f;
             tookOffThisTick_ = true;
         }
         else
@@ -590,7 +625,7 @@ void TankEntity::applyDrive(
         effectiveGravity *= 1.35f;
 
     curr_.velocity.y -= effectiveGravity * dt;
-    curr_.velocity.y = std::min(curr_.velocity.y, 13.5f);
+    curr_.velocity.y = std::min(curr_.velocity.y, kMaxAirRiseSpeed);
 
     curr_.bodyPos += curr_.velocity * dt;
     const float bodyRadius = std::min(spec_.bodyHalfExtents.x, spec_.bodyHalfExtents.z);
@@ -630,25 +665,30 @@ void TankEntity::applyDrive(
     const float minClearanceNow = minBodyYAboveSurface(curr_.bodyRot, spec_);
     const float heightNow = std::max(0.0f, curr_.bodyPos.y - (surfaceBelow + minClearanceNow));
 
-    // Smoothly align tank bottom face downward during descent (including brief recoil hops) so tracks touch down cleanly.
-    const bool descendingNearGround = (curr_.velocity.y < 0.0f && heightNow < 5.0f);
-    const bool settlingRecoilHop = (recoilHopActive_ && curr_.velocity.y < 1.5f);
-    if (descendingNearGround || settlingRecoilHop)
+    // Begin reducing free rotation at the apex. Contact height still comes from the rotating hull.
+    if (!hullAlignActive_ && curr_.velocity.y <= 0.0f)
     {
-        const glm::vec3 currFwd = curr_.bodyRot * glm::vec3{0.0f, 0.0f, -1.0f};
-        if (currFwd.x * currFwd.x + currFwd.z * currFwd.z > 0.04f)
-            curr_.bodyYaw = std::atan2(-currFwd.x, -currFwd.z);
+        if (landingStartHeight_ == 0.0f)
+        {
+            landingStartHeight_ = std::max(heightNow, 0.25f);
+            const glm::vec3 forward = curr_.bodyRot * glm::vec3{0.0f, 0.0f, -1.0f};
+            if (forward.x * forward.x + forward.z * forward.z > 0.04f)
+                curr_.bodyYaw = std::atan2(-forward.x, -forward.z);
+        }
 
-        const float proximity = 1.0f - std::clamp(heightNow / 5.0f, 0.0f, 1.0f);
-        curr_.angularVel *= std::exp(-(5.5f + proximity * 8.0f) * dt);
+        const float descent = 1.0f - std::clamp(heightNow / landingStartHeight_, 0.0f, 1.0f);
+        // Keep a small residual angle at contact when the ground arrives early, such as at a ramp lip.
+        const float alignment = std::max(landingAlignment_, 0.94f * smoothProgress(descent));
+        const float blend = (alignment - landingAlignment_) / (1.0f - landingAlignment_);
+        landingAlignment_ = alignment;
+        curr_.angularVel *= std::exp(-8.0f * landingAlignment_ * dt);
 
         const glm::vec3 yawFwd{-std::sin(curr_.bodyYaw), 0.0f, -std::cos(curr_.bodyYaw)};
-        const float landingSlopePitch = (ramp && ramp->containsXZ(curr_.bodyPos.x, curr_.bodyPos.z) && surfaceBelow > 0.01f)
-            ? (ramp->slopePitchRad() * glm::dot(yawFwd, glm::vec3{0.0f, 0.0f, -1.0f}))
+        const float landingSlopePitch = ramp && ramp->containsXZ(curr_.bodyPos.x, curr_.bodyPos.z)
+            ? ramp->slopePitchRad() * glm::dot(yawFwd, glm::vec3{0.0f, 0.0f, -1.0f})
             : 0.0f;
         const glm::quat uprightRot = buildBodyRotation(curr_.bodyYaw, landingSlopePitch);
-        const float alignRate = recoilHopActive_ ? (7.0f + proximity * 7.0f) : (3.8f + proximity * 10.0f);
-        curr_.bodyRot = glm::normalize(glm::slerp(curr_.bodyRot, uprightRot, std::clamp(dt * alignRate, 0.0f, 1.0f)));
+        curr_.bodyRot = glm::normalize(glm::slerp(curr_.bodyRot, uprightRot, blend));
     }
 
     const float landingY = surfaceBelow + minBodyYAboveSurface(curr_.bodyRot, spec_);
@@ -675,6 +715,7 @@ void TankEntity::applyDrive(
         airRecoilCount_ = 0;
         curr_.onRamp = ramp && ramp->containsXZ(curr_.bodyPos.x, curr_.bodyPos.z) && resolvedSurface > 0.01f;
         curr_.bodyPitch = 0.0f;
+        landingStartHeight_ = landingAlignment_ = 0.0f;
 
         // Continuous, zero-snap smooth settle from landing orientation to flat neutral pose.
         recoilStartRot_ = curr_.bodyRot;

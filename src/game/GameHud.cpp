@@ -330,7 +330,7 @@ void GameHud::draw(const shared::RenderFrameSnapshot& frame, const shared::Prese
     // 3. Cursor reticle + projected 3D muzzle impact marker.
     if (frame.matchOutcome == shared::MatchOutcome::Playing)
     {
-        const glm::vec2 reticlePos = zoomActive ? glm::vec2{winW * 0.5f, winH * 0.5f} : frame.cursorPos;
+        const glm::vec2 reticlePos{winW * 0.5f, winH * 0.5f};
         const glm::vec4 aimAccent = frame.canHitEnemy
             ? glm::vec4{1.0f, 0.38f, 0.10f, 0.96f}
             : glm::vec4{0.24f, 0.92f, 1.0f, 0.90f};

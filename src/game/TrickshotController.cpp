@@ -153,6 +153,21 @@ void TrickshotController::endZoom(const char* reason, bool isAirborne)
         state_ = TrickshotState::Idle;
 }
 
+void TrickshotController::adjustZoomAim(const glm::vec2& mouseDelta)
+{
+    if (isZoomActive())
+    {
+        aimYawOffset_ = std::clamp(
+            aimYawOffset_ - mouseDelta.x * config_.aimSensitivityRadPerPx,
+            -config_.maxAimYawRad,
+            config_.maxAimYawRad);
+        aimPitchOffset_ = std::clamp(
+            aimPitchOffset_ - mouseDelta.y * config_.aimSensitivityRadPerPx,
+            -config_.maxAimPitchRad,
+            config_.maxAimPitchRad);
+    }
+}
+
 void TrickshotController::update(
     float rawDt,
     const glm::vec2& rawMouseDelta,
@@ -198,17 +213,7 @@ void TrickshotController::update(
     if (isRightMouseZoom() && !rmbHeld)
         endZoom("RMB Released", isAirborne);
 
-    if (isZoomActive())
-    {
-        aimYawOffset_ = std::clamp(
-            aimYawOffset_ - rawMouseDelta.x * config_.aimSensitivityRadPerPx,
-            -config_.maxAimYawRad,
-            config_.maxAimYawRad);
-        aimPitchOffset_ = std::clamp(
-            aimPitchOffset_ - rawMouseDelta.y * config_.aimSensitivityRadPerPx,
-            -config_.maxAimPitchRad,
-            config_.maxAimPitchRad);
-    }
+    adjustZoomAim(rawMouseDelta);
 
     switch (state_)
     {

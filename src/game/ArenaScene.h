@@ -117,6 +117,7 @@ public:
         const glm::vec3& mainCamLookAt,
         float mainCamFovDeg);
     bool fixedUpdate(float dt, const TickCommand& cmd, const PresentedView& view);
+    void adjustZoomAim(const glm::vec2& mouseDelta) { trickshot_.adjustZoomAim(mouseDelta); }
     PreviewFrame buildFrame(float alpha);
 
     const TankEntity& player() const { return player_; }
@@ -148,6 +149,8 @@ private:
         const glm::vec2& cursorPos,
         const PresentedView& view,
         EntityId* outHoveredEnemyId = nullptr) const;
+    glm::vec3 traceAimRay(
+        const glm::vec3& origin, const glm::vec3& direction, EntityId* outHoveredEnemyId = nullptr) const;
     void firePlayerCannon(bool ignoreCooldown);
     void stepProjectiles(float dt);
 

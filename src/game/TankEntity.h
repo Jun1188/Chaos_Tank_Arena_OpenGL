@@ -88,9 +88,10 @@ public:
         float dt,
         const RampSurface* ramp = nullptr,
         std::span<const OBB> solidObstacles = {},
-        float arenaHalfExtent = 23.0f);
+        float arenaHalfExtent = 23.0f,
+        const glm::vec3* playerForwardXZ = nullptr);
     void resetHullToAim(const glm::vec3& aimForwardXZ);
-    void triggerExplosionJump(const glm::vec3& horizontalDirXZ);
+    void triggerExplosionJump(const glm::vec3& horizontalDirXZ, bool enhanced = false);
     void applyFireRecoil(const glm::vec3& fireForward);
     void applyHitImpulse(const glm::vec3& hitPoint, const glm::vec3& impulseDir);
     void adjustManualAim(float turretTurnInput, float barrelPitchInput, float dt);
@@ -147,6 +148,9 @@ private:
     float cooldownRemaining_{0.0f};
     bool tookOffThisTick_{false};
     int airRecoilCount_{0};
+    float barrelReturnTime_{0.26f};
+    float landingStartHeight_{0.0f};
+    float landingAlignment_{0.0f};
     bool recoilHopActive_{false};
     bool groundRollActive_{false};
     bool recoilSettleActive_{false};

@@ -63,6 +63,7 @@ public:
 
     void beginZoom(ZoomTriggerSource source, const glm::vec3& initialAimDir);
     void endZoom(const char* reason, bool isAirborne);
+    void adjustZoomAim(const glm::vec2& mouseDelta);
 
     void update(
         float rawDt,

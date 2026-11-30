@@ -152,7 +152,7 @@ void PropBody::applyHitImpulse(const glm::vec3& hitPoint, const glm::vec3& impul
     const float len = glm::length(dir);
     dir = (len > 1e-4f) ? (dir / len) : glm::vec3{0.0f, 0.0f, -1.0f};
 
-    Physics::applyImpulseAt(toOBB(), 0.85f, hitPoint, dir * 17.0f, velocity, angularVel);
+    Physics::applyImpulseAt(toOBB(), 0.85f, hitPoint, dir * 21.0f, velocity, angularVel);
     velocity.y = std::min(20.0f, velocity.y + 8.5f);
 }
 
@@ -255,7 +255,7 @@ void PropBody::step(
         pos.y = groundY;
         if (velocity.y < -2.2f)
         {
-            velocity.y = -velocity.y * 0.35f;
+            velocity.y = -velocity.y * 0.48f;
             velocity.x *= 0.72f;
             velocity.z *= 0.72f;
             angularVel *= 0.75f;
@@ -627,13 +627,16 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
     // RMB press: pick target and immediately enter zoom + slow (works on both ground and airborne).
     if (playerCanAct && cmd.selectTargetRequested)
     {
-        trickshot_.selectTarget(cmd.selectCursorPos, view, displayedColliders_, player_.id());
+        const glm::vec2 pickPosition = cmd.centralAim ? view.windowSize * 0.5f : cmd.selectCursorPos;
+        trickshot_.selectTarget(pickPosition, view, displayedColliders_, player_.id());
         const TankPose p = player_.evaluatePose();
         trickshot_.beginZoom(ZoomTriggerSource::RightMouse, p.muzzleForward);
     }
 
     if ((!playerCanAct || cmd.rmbReleased) && trickshot_.isRightMouseZoom())
         trickshot_.endZoom("RMB Released", playerCanAct && player_.isAirborne());
+
+    trickshot_.adjustZoomAim(cmd.zoomMouseDelta);
 
     player_.beginTick(dt);
     for (EnemyEntity& enemy : enemies_)
@@ -661,6 +664,11 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
         activeAimPoint = updatedPose.muzzleOrigin + updatedPose.muzzleForward * 18.0f;
         worldAimPoint_ = activeAimPoint;
         hoveredEnemyId_ = kInvalidEntityId;
+    }
+    else if (cmd.centralAim)
+    {
+        activeAimPoint = traceAimRay(cmd.aimRayOrigin, cmd.aimDirection, &hoveredEnemyId_);
+        worldAimPoint_ = activeAimPoint;
     }
     else if (cmd.hasMouseAim && view.valid)
     {
@@ -704,6 +712,9 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
     else
         aimForwardXZ = glm::normalize(aimForwardXZ);
 
+    if (cmd.centralAim && !trickshot_.isZoomActive())
+        aimForwardXZ = glm::normalize(glm::vec3{cmd.aimDirection.x, 0.0f, cmd.aimDirection.z});
+
     if (playerCanAct && cmd.alignHullRequested)
     {
         player_.resetHullToAim(aimForwardXZ);
@@ -719,7 +730,7 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
         if (player_.isAirborne() && !player_.isInRecoilHop())
         {
             trickshot_.toggleMildAirborneSlow();
-            std::println("[CP02] Airborne Mild Slow Toggle (B) | TimeScale={:.2f}x", trickshot_.timeScale());
+            std::println("[CP02] Airborne Mild Slow Toggle (Space) | TimeScale={:.2f}x", trickshot_.timeScale());
         }
         else
         {
@@ -729,9 +740,10 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
                 jumpDir = aimForwardXZ;
             explosionBursts_.push_back({player_.position(), 0.0f, 0.45f});
             effects_.push_back({shared::FXKind::Explosion, player_.position(), {0, 1, 0}, 1.0f, player_.id()});
-            player_.triggerExplosionJump(jumpDir);
+            player_.triggerExplosionJump(
+                cmd.enhancedJumpRequested ? aimForwardXZ : jumpDir, cmd.enhancedJumpRequested);
             trickshot_.onTakeoff(true);
-            std::println("[CP02] Explosion Jump (B) | Airborne Mild Slow={:.2f}x", trickshot_.timeScale());
+            std::println("[CP02] Explosion Jump (Space) | Airborne Mild Slow={:.2f}x", trickshot_.timeScale());
         }
     }
 
@@ -767,7 +779,8 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
         dt,
         &ramp_,
         playerObstacles,
-        kFloorHalfWidth - 2.0f);
+        kFloorHalfWidth - 2.0f,
+        cmd.centralAim ? &aimForwardXZ : nullptr);
 
     if (wasAirborne && !player_.isAirborne() && descentSpeed > 7.5f)
     {
@@ -787,7 +800,7 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
     }
 
     // Prevent driving straight over an un-locked ground aim point from flipping the sightline 180 degrees.
-    if (selectedTarget == nullptr && hoveredEnemyId_ == kInvalidEntityId)
+    if (!cmd.centralAim && selectedTarget == nullptr && hoveredEnemyId_ == kInvalidEntityId)
     {
         const glm::vec2 toAimAfter{
             worldAimPoint_.x - player_.position().x,
@@ -889,7 +902,7 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
     }
     else if (playerCanAct && !manualAimThisTick)
     {
-        if (cmd.hasMouseAim && view.valid)
+        if (!cmd.centralAim && cmd.hasMouseAim && view.valid)
             activeAimPoint = computeMouseAimPoint(cmd.cursorPos, view);
         player_.aimAt(activeAimPoint);
     }
@@ -1031,6 +1044,14 @@ glm::vec3 ArenaScene::computeMouseAimPoint(
         return player_.position() + glm::vec3{0.0f, 1.0f, -10.0f};
 
     const glm::vec3 rayDir = diff / std::sqrt(lenSq);
+    return traceAimRay(nearPt, rayDir, outHoveredEnemyId);
+}
+
+glm::vec3 ArenaScene::traceAimRay(
+    const glm::vec3& nearPt, const glm::vec3& rayDir, EntityId* outHoveredEnemyId) const
+{
+    if (outHoveredEnemyId)
+        *outHoveredEnemyId = kInvalidEntityId;
     const glm::vec3 rayEnd = nearPt + rayDir * 200.0f;
 
     const std::vector<TraceCollider> colliders = gatherColliders(false, 0.0f);

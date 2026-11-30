@@ -56,9 +56,12 @@ void InputBuffer::onKey(int key, int action, int mods)
         if (pressed)
             hasMouseAim_ = false;
         break;
-    case GLFW_KEY_B:
+    case GLFW_KEY_SPACE:
         if (pressed)
+        {
             explosionToggleQueued_ = true;
+            enhancedJumpQueued_ = enhancedJumpQueued_ || (mods & GLFW_MOD_SHIFT) != 0 || shift_;
+        }
         break;
     case GLFW_KEY_R:
         if (pressed)
@@ -158,6 +161,7 @@ TickCommand InputBuffer::peekCommand() const
     cmd.selectTargetRequested = selectTargetQueued_;
     cmd.rmbReleased = rmbReleasedQueued_;
     cmd.explosionToggleRequested = explosionToggleQueued_;
+    cmd.enhancedJumpRequested = enhancedJumpQueued_;
     cmd.alignHullRequested = alignHullQueued_;
     cmd.restartRequested = restartQueued_;
     cmd.toggleDebugRequested = toggleDebugQueued_;
@@ -174,6 +178,7 @@ glm::vec2 InputBuffer::consumeRawMouseDelta()
 
 void InputBuffer::consumeOneShot()
 {
+    enhancedJumpQueued_ = false;
     cursorMovedQueued_ = false;
     fireQueued_ = false;
     lmbReleasedQueued_ = false;
@@ -188,6 +193,8 @@ void InputBuffer::consumeOneShot()
 
 void InputBuffer::reset()
 {
+    enhancedJumpQueued_ = false;
+    cursorInitialized_ = false;
     w_ = false;
     s_ = false;
     a_ = false;

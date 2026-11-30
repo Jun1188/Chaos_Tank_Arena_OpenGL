@@ -24,6 +24,11 @@ struct TickCommand
     bool selectTargetRequested{false};
     bool rmbReleased{false};
     bool explosionToggleRequested{false};
+    bool enhancedJumpRequested{false};
+    bool centralAim{false};
+    glm::vec3 aimRayOrigin{0.0f};
+    glm::vec3 aimDirection{0.0f, 0.0f, -1.0f};
+    glm::vec2 zoomMouseDelta{0.0f};
     bool alignHullRequested{false};
     bool restartRequested{false};
     bool toggleDebugRequested{false};
@@ -36,6 +41,7 @@ public:
     void onKey(int key, int action, int mods = 0);
     void onMouseButton(int button, int action);
     void onCursorPos(float x, float y);
+    void resyncCursor() { cursorInitialized_ = false; }
 
     TickCommand peekCommand() const;
     glm::vec2 consumeRawMouseDelta();
@@ -70,6 +76,7 @@ private:
     bool selectTargetQueued_{false};
     bool rmbReleasedQueued_{false};
     bool explosionToggleQueued_{false};
+    bool enhancedJumpQueued_{false};
     bool alignHullQueued_{false};
     bool restartQueued_{false};
     bool toggleDebugQueued_{false};

@@ -40,8 +40,10 @@ struct RuntimeState
     game::PresentedView presentedView{};
 
     glm::vec3 quarterAnchorPos{0.0f, 0.0f, 10.0f};
-    float midQuarterYaw{0.0f};
-    float currentQuarterYaw{0.0f};
+    float aimYaw{0.0f};
+    float aimPitch{-0.12f};
+    glm::vec2 pendingZoomDelta{0.0f};
+    bool waitForMouseSample{true};
     float smoothedAirHeight{0.0f};
     float smoothedMotionSpread{0.0f};
     glm::vec3 mainCamPos{1.6f, 10.6f, 23.5f};
@@ -55,7 +57,6 @@ struct RuntimeState
     bool debugBurstHeld{};
     bool prevZoomActive{false};
 
-    bool middleMouseHeld{false};
     std::string lastWindowTitle{};
 
     void shutdown()
@@ -83,37 +84,34 @@ float wrapAnglePiMain(float angle)
     return angle;
 }
 
-void computeAimQuarterViewTarget(
-    const glm::vec3& anchorPos,
-    const game::AimCameraContext& ctx,
-    float camYaw,
-    float smoothedAirHeight,
-    float smoothedSpread,
-    glm::vec3& outPos,
-    glm::vec3& outLookAt)
+glm::vec3 manualAimDirection()
 {
-    const glm::vec3 fwd{-std::sin(camYaw), 0.0f, -std::cos(camYaw)};
-    const glm::vec3 right = glm::normalize(glm::cross(fwd, glm::vec3{0.0f, 1.0f, 0.0f}));
+    const float yaw = g_Runtime.aimYaw;
+    const float pitch = g_Runtime.aimPitch;
+    return {-std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch)};
+}
 
-    const glm::vec3 toAim = ctx.aimPoint - anchorPos;
-    const float aimDistXZ = std::clamp(glm::length(glm::vec2{toAim.x, toAim.z}), 4.0f, 24.0f);
-    const float leadDist = std::clamp(aimDistXZ * 0.20f, 1.4f, 3.8f);
+void updateManualCamera(float rawDt)
+{
+    auto& runtime = g_Runtime;
+    const game::AimCameraContext ctx = runtime.scene.cameraAimContext(runtime.timeManager.alpha());
+    const glm::vec3 aim = manualAimDirection();
+    const glm::vec3 forward = glm::normalize(glm::vec3{aim.x, 0.0f, aim.z});
+    const glm::vec3 right = glm::cross(forward, glm::vec3{0.0f, 1.0f, 0.0f});
+    const bool highAirborne = ctx.airborne && ctx.heightAboveGround > 0.85f;
+    const float height = highAirborne ? ctx.heightAboveGround : 0.0f;
+    const float blend = 1.0f - std::exp(-8.0f * rawDt);
+    const glm::vec3 anchor = ctx.playerPos - glm::vec3{0.0f, height * 0.30f, 0.0f};
+    runtime.quarterAnchorPos = glm::mix(runtime.quarterAnchorPos, anchor, blend);
+    runtime.smoothedAirHeight = glm::mix(runtime.smoothedAirHeight, height, blend);
+    runtime.smoothedMotionSpread = glm::mix(
+        runtime.smoothedMotionSpread, std::clamp(ctx.planarSpeed * 0.08f, 0.0f, 1.4f), blend);
 
-    const float pullback = 13.5f + smoothedAirHeight * 0.42f + smoothedSpread;
-    const float camHeight = 10.6f + smoothedAirHeight * 0.32f + smoothedSpread * 0.35f;
-
-    outPos = anchorPos - fwd * pullback + right * 1.6f + glm::vec3{0.0f, camHeight, 0.0f};
-    outPos.y = std::max(outPos.y, 3.0f);
-
-    const glm::vec3 subtleTankOffset = (ctx.playerPos - anchorPos) * 0.18f;
-    const float baseFocusY = glm::mix(anchorPos.y, ctx.playerPos.y, 0.25f) + 0.90f;
-    const float airAimWeight = std::clamp(smoothedAirHeight / 7.0f, 0.0f, 0.38f);
-    const float lookY = glm::mix(baseFocusY, ctx.aimPoint.y, airAimWeight);
-
-    outLookAt = glm::vec3{
-        anchorPos.x + subtleTankOffset.x + fwd.x * leadDist,
-        lookY,
-        anchorPos.z + subtleTankOffset.z + fwd.z * leadDist};
+    const glm::vec3 pivot = runtime.quarterAnchorPos + forward * 2.0f + glm::vec3{0.0f, 1.55f, 0.0f};
+    runtime.mainCamPos = pivot - aim * (10.0f + runtime.smoothedAirHeight * 0.22f
+        + runtime.smoothedMotionSpread) + right * 0.9f;
+    runtime.mainCamPos.y = std::max(runtime.mainCamPos.y, 1.25f);
+    runtime.mainCamLookAt = runtime.mainCamPos + aim * 22.0f;
 }
 
 // Fixed ticks own burst creation. Drawing another camera only reads the resulting pools.
@@ -133,7 +131,7 @@ void updateFrameEffects(float rawDt)
             kind = render::FxKind::MuzzleFlash;
             runtime.dynamicLights.SpawnMuzzleFlash(event.position);
             if (event.sourceId == runtime.scene.player().id())
-                runtime.cameraKick = 1.8f;
+                runtime.cameraKick = 3.2f;
             break;
         case shared::FXKind::Explosion:
         case shared::FXKind::HitTank:
@@ -173,23 +171,16 @@ void resetArenaCamera(Camera& cam)
 {
     const game::AimCameraContext ctx = g_Runtime.scene.cameraAimContext(0.0f);
     g_Runtime.quarterAnchorPos = ctx.playerPos;
-    const glm::vec2 toAimXZ{ctx.aimPoint.x - ctx.playerPos.x, ctx.aimPoint.z - ctx.playerPos.z};
-    const float initYaw = (glm::length(toAimXZ) > 1e-3f) ? std::atan2(-toAimXZ.x, -toAimXZ.y) : 0.0f;
-    g_Runtime.midQuarterYaw = initYaw;
-    g_Runtime.currentQuarterYaw = initYaw;
+    g_Runtime.aimYaw = 0.0f;
+    g_Runtime.aimPitch = -0.12f;
+    g_Runtime.pendingZoomDelta = glm::vec2{0.0f};
+    g_Runtime.waitForMouseSample = true;
     g_Runtime.smoothedAirHeight = 0.0f;
     g_Runtime.smoothedMotionSpread = 0.0f;
     g_Runtime.mainCamFovDeg = 45.0f;
     g_Runtime.cameraController.Reset(g_Runtime.mainCamFovDeg);
     g_Runtime.prevZoomActive = false;
-    computeAimQuarterViewTarget(
-        g_Runtime.quarterAnchorPos,
-        ctx,
-        g_Runtime.currentQuarterYaw,
-        0.0f,
-        0.0f,
-        g_Runtime.mainCamPos,
-        g_Runtime.mainCamLookAt);
+    updateManualCamera(0.0f);
     cam.PlaceAt(g_Runtime.mainCamPos);
     cam.Zoom(g_Runtime.mainCamFovDeg);
     cam.FocusAt(g_Runtime.mainCamLookAt);
@@ -226,15 +217,25 @@ int main()
 void Application::OnInit()
 {
     AppendCamera(g_Runtime.mainCamPos, glm::vec3{0.0f, 1.0f, 0.0f}, g_Runtime.mainCamFovDeg, -90.0f, -35.0f);
-    mouseActiveCamera = 0;
-    glfwSetInputMode(m_Window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+    mouseActiveCamera = -1;
+    glfwSetInputMode(m_Window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
     glfwSetInputMode(m_Window, GLFW_LOCK_KEY_MODS, GLFW_TRUE);
 
-    double cx = 0.0;
-    double cy = 0.0;
-    glfwGetCursorPos(m_Window, &cx, &cy);
-    m_MousePos = glm::vec2{static_cast<float>(cx), static_cast<float>(cy)};
-    g_Runtime.input.onCursorPos(m_MousePos.x, m_MousePos.y);
+    // The framework's default mouse button callback captures the cursor and activates its own camera.
+    glfwSetMouseButtonCallback(m_Window, [](GLFWwindow* window, int button, int action, int mods) {
+        auto* app = static_cast<Application*>(glfwGetWindowUserPointer(window));
+        if (app) app->OnMouseButtonEvent(button, action, mods);
+    });
+    glfwSetCursorPosCallback(m_Window, [](GLFWwindow* window, double x, double y) {
+        auto* app = static_cast<Application*>(glfwGetWindowUserPointer(window));
+        if (app) app->OnCursorMoveEvent(static_cast<float>(x), static_cast<float>(y));
+    });
+    glfwSetWindowFocusCallback(m_Window, [](GLFWwindow*, int focused) {
+        if (!focused)
+            g_Runtime.input.reset();
+        g_Runtime.waitForMouseSample = true;
+        g_Runtime.pendingZoomDelta = glm::vec2{0.0f};
+    });
 
     g_Runtime.previewRenderer.init();
     g_Runtime.hud.init();
@@ -252,7 +253,7 @@ void Application::OnInit()
     g_Runtime.latestFrame = g_Runtime.scene.buildFrame(0.0f);
 
     std::println(
-        "[Controls] WASD: 4-Way Move | r: Align Hull Pose & Forward Basis | Shift+R / F5: Scene Reset | Shift: Boost | Hold RMB: Zoom+Slow -> LMB: Fire | Hold LMB >=1.2s: Charge Zoom | B: Explosion Jump | T / F1: Debug Boxes Toggle | F2: QA | F3: QA-12 | ESC: Quit");
+        "[Controls] Mouse: Camera & Aim | WASD: Aim-Relative Move | r: Align Hull | Shift+R / F5: Scene Reset | Shift: Boost | Hold RMB: Zoom+Slow -> LMB: Fire | Hold LMB >=1.2s: Charge Zoom | Space: Explosion Jump | Shift+Space: Enhanced Jump | T / F1: Debug Boxes Toggle | F2: QA | F3: QA-12 | ESC: Quit");
 }
 
 void Application::OnKeyEvent(int key, int action, int mods)
@@ -290,49 +291,43 @@ void Application::OnKeyEvent(int key, int action, int mods)
 
 void Application::OnMouseButtonEvent(int button, int action, int /*mods*/)
 {
-    if (button == GLFW_MOUSE_BUTTON_MIDDLE)
-    {
-        g_Runtime.middleMouseHeld = (action != GLFW_RELEASE);
-        if (!g_Runtime.middleMouseHeld && m_Window != nullptr)
-            glfwSetInputMode(m_Window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
-        return;
-    }
-
     g_Runtime.input.onMouseButton(button, action);
 }
 
 void Application::OnCursorMoveEvent(float xPos, float yPos)
 {
-    if (!g_Runtime.middleMouseHeld && m_Window != nullptr &&
-        glfwGetInputMode(m_Window, GLFW_CURSOR) != GLFW_CURSOR_NORMAL)
+    if (g_Runtime.waitForMouseSample)
     {
-        glfwSetInputMode(m_Window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
-        double restoredX = 0.0;
-        double restoredY = 0.0;
-        glfwGetCursorPos(m_Window, &restoredX, &restoredY);
-        m_MousePos = glm::vec2{static_cast<float>(restoredX), static_cast<float>(restoredY)};
-        g_Runtime.input.onCursorPos(m_MousePos.x, m_MousePos.y);
-        return;
+        g_Runtime.input.resyncCursor();
+        g_Runtime.waitForMouseSample = false;
     }
-
-    if (!g_Runtime.middleMouseHeld)
-        g_Runtime.input.onCursorPos(xPos, yPos);
+    g_Runtime.input.onCursorPos(xPos, yPos);
 }
 
 void Application::Update()
 {
-    if (!g_Runtime.middleMouseHeld && m_Window != nullptr &&
-        glfwGetInputMode(m_Window, GLFW_CURSOR) != GLFW_CURSOR_NORMAL)
-    {
-        glfwSetInputMode(m_Window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
-    }
-
+    const float clampedRawDt = std::clamp(deltaTime, 0.0f, 0.1f);
     const glm::vec2 rawMouseDelta = g_Runtime.input.consumeRawMouseDelta();
+    if (g_Runtime.scene.trickshot().isZoomActive())
+        g_Runtime.scene.adjustZoomAim(rawMouseDelta);
+    else if (g_Runtime.input.peekCommand().selectTargetRequested)
+        g_Runtime.pendingZoomDelta += rawMouseDelta;
+    else
+    {
+        g_Runtime.aimYaw = wrapAnglePiMain(g_Runtime.aimYaw - rawMouseDelta.x * 0.0032f);
+        g_Runtime.aimPitch = std::clamp(g_Runtime.aimPitch - rawMouseDelta.y * 0.0018f, -0.72f, 0.34f);
+    }
+    updateManualCamera(0.0f);
 
     g_Runtime.timeManager.beginFrame(deltaTime, g_Runtime.scene.timeScale());
     while (g_Runtime.timeManager.consumeStep())
     {
-        const game::TickCommand cmd = g_Runtime.input.peekCommand();
+        game::TickCommand cmd = g_Runtime.input.peekCommand();
+        cmd.centralAim = true;
+        cmd.aimRayOrigin = g_Runtime.mainCamPos;
+        cmd.aimDirection = manualAimDirection();
+        cmd.zoomMouseDelta = g_Runtime.pendingZoomDelta;
+        g_Runtime.pendingZoomDelta = glm::vec2{0.0f};
         const bool restarted = g_Runtime.scene.fixedUpdate(
             g_Runtime.timeManager.fixedDt(),
             cmd,
@@ -353,116 +348,20 @@ void Application::Update()
         }
     }
 
+    updateManualCamera(clampedRawDt);
     const float renderAlpha = g_Runtime.timeManager.alpha();
-    const float clampedRawDt = std::clamp(deltaTime, 0.0f, 0.1f);
-
-    // Quarter-view camera that smoothly orbits along the (Player -> World Aim / Enemy) sightline during WASD movement,
-    // while filtering subtle recoil hops and accommodating airborne elevation.
-    const game::AimCameraContext camCtx = g_Runtime.scene.cameraAimContext(renderAlpha);
-
-    const glm::vec2 deltaXZ{
-        camCtx.playerPos.x - g_Runtime.quarterAnchorPos.x,
-        camCtx.playerPos.z - g_Runtime.quarterAnchorPos.z};
-    const float distXZ = glm::length(deltaXZ);
-    const float deadzoneT = std::clamp((distXZ - 1.1f) / 3.6f, 0.0f, 1.0f);
-    const float smoothDeadzone = deadzoneT * deadzoneT * (3.0f - 2.0f * deadzoneT);
-    const float outerLeashT = std::clamp((distXZ - 5.0f) / 3.2f, 0.0f, 1.0f);
-    const float anchorHorizRate = glm::mix(0.65f, 2.75f, smoothDeadzone) + outerLeashT * 2.2f;
-    const float anchorHorizBlend = 1.0f - std::exp(-anchorHorizRate * clampedRawDt);
-    g_Runtime.quarterAnchorPos.x = glm::mix(g_Runtime.quarterAnchorPos.x, camCtx.playerPos.x, anchorHorizBlend);
-    g_Runtime.quarterAnchorPos.z = glm::mix(g_Runtime.quarterAnchorPos.z, camCtx.playerPos.z, anchorHorizBlend);
-
-    // Filter out compact ground-recoil hops (< 0.85m above floor) from vertical camera bounce while tracking high B/ramp jumps.
-    const bool highAirborne = camCtx.airborne && (camCtx.heightAboveGround > 0.85f);
-    const float rawDeltaY = camCtx.playerPos.y - g_Runtime.quarterAnchorPos.y;
-    const float verticalTargetY = (!highAirborne && std::abs(rawDeltaY) < 0.85f)
-        ? g_Runtime.quarterAnchorPos.y
-        : (highAirborne ? (camCtx.playerPos.y * 0.62f) : camCtx.playerPos.y);
-    const float anchorVertRate = highAirborne ? 1.65f : 2.15f;
-    g_Runtime.quarterAnchorPos.y = glm::mix(
-        g_Runtime.quarterAnchorPos.y,
-        verticalTargetY,
-        1.0f - std::exp(-anchorVertRate * clampedRawDt));
-
-    const float targetAirH = highAirborne ? camCtx.heightAboveGround : 0.0f;
-    const float airSmoothRate = (targetAirH > g_Runtime.smoothedAirHeight) ? 1.75f : 2.35f;
-    g_Runtime.smoothedAirHeight = glm::mix(
-        g_Runtime.smoothedAirHeight,
-        targetAirH,
-        1.0f - std::exp(-airSmoothRate * clampedRawDt));
-
-    const float targetSpread = std::clamp((distXZ - 1.2f) * 0.45f, 0.0f, 2.2f);
-    g_Runtime.smoothedMotionSpread = glm::mix(
-        g_Runtime.smoothedMotionSpread,
-        targetSpread,
-        1.0f - std::exp(-1.90f * clampedRawDt));
-
-    // Blend 78% live player XZ so WASD strafing (e.g. WA while aiming at enemy) immediately & progressively rotates the sightline.
-    const glm::vec2 sightOriginXZ = glm::mix(
-        glm::vec2{g_Runtime.quarterAnchorPos.x, g_Runtime.quarterAnchorPos.z},
-        glm::vec2{camCtx.playerPos.x, camCtx.playerPos.z},
-        0.78f);
-    const glm::vec2 aimVecXZ{
-        camCtx.aimPoint.x - sightOriginXZ.x,
-        camCtx.aimPoint.z - sightOriginXZ.y};
-    if (glm::length(aimVecXZ) > 1.5f)
-    {
-        const float rawAimYaw = std::atan2(-aimVecXZ.x, -aimVecXZ.y);
-        const float diff = wrapAnglePiMain(rawAimYaw - g_Runtime.currentQuarterYaw);
-        const bool activeOrbit = camCtx.hasTargetFocus || (camCtx.planarSpeed > 0.45f);
-        const float microDeadzone = activeOrbit ? 0.0f : 0.06f;
-
-        float yawDrive = 0.0f;
-        if (std::abs(diff) <= microDeadzone)
-        {
-            yawDrive = diff * 0.25f;
-        }
-        else
-        {
-            const float excess = diff - std::copysign(microDeadzone, diff);
-            yawDrive = std::copysign(microDeadzone * 0.25f, diff) + excess * (activeOrbit ? 0.94f : 0.80f);
-        }
-
-        const float desiredYaw = wrapAnglePiMain(g_Runtime.currentQuarterYaw + yawDrive);
-        const float midRate = activeOrbit ? 2.15f : 1.25f;
-        const float midDiff = wrapAnglePiMain(desiredYaw - g_Runtime.midQuarterYaw);
-        g_Runtime.midQuarterYaw = wrapAnglePiMain(
-            g_Runtime.midQuarterYaw + midDiff * (1.0f - std::exp(-midRate * clampedRawDt)));
-    }
-
-    const float finalRate = (camCtx.hasTargetFocus || camCtx.planarSpeed > 0.45f) ? 2.55f : 1.65f;
-    const float finalYawDiff = wrapAnglePiMain(g_Runtime.midQuarterYaw - g_Runtime.currentQuarterYaw);
-    g_Runtime.currentQuarterYaw = wrapAnglePiMain(
-        g_Runtime.currentQuarterYaw + finalYawDiff * (1.0f - std::exp(-finalRate * clampedRawDt)));
-
-    glm::vec3 targetMainPos{};
-    glm::vec3 targetMainLookAt{};
-    computeAimQuarterViewTarget(
-        g_Runtime.quarterAnchorPos,
-        camCtx,
-        g_Runtime.currentQuarterYaw,
-        g_Runtime.smoothedAirHeight,
-        g_Runtime.smoothedMotionSpread,
-        targetMainPos,
-        targetMainLookAt);
-
-    const float posBlend = 1.0f - std::exp(-2.65f * clampedRawDt);
-    const float lookBlend = 1.0f - std::exp(-3.10f * clampedRawDt);
-    g_Runtime.mainCamPos = glm::mix(g_Runtime.mainCamPos, targetMainPos, posBlend);
-    g_Runtime.mainCamLookAt = glm::mix(g_Runtime.mainCamLookAt, targetMainLookAt, lookBlend);
-
+    const game::TickCommand pending = g_Runtime.input.peekCommand();
     g_Runtime.scene.updateRealTime(
         clampedRawDt,
         renderAlpha,
-        rawMouseDelta,
-        g_Runtime.input.isRmbHeld(),
-        g_Runtime.input.isLmbHeld(),
+        glm::vec2{0.0f},
+        pending.rmbHeld || pending.rmbReleased,
+        pending.lmbHeld || (pending.lmbReleased && g_Runtime.scene.trickshot().isLeftHoldZoom()),
         g_Runtime.mainCamPos,
         g_Runtime.mainCamLookAt,
         g_Runtime.mainCamFovDeg);
 
     g_Runtime.latestFrame = g_Runtime.scene.buildFrame(renderAlpha);
-    g_Runtime.latestFrame.cursorPos = g_Runtime.input.peekCommand().cursorPos;
     updateFrameEffects(clampedRawDt);
     g_Runtime.scene.clearFrameHits();
 
@@ -482,7 +381,7 @@ void Application::Update()
     g_Runtime.cameraController.Update(camReq, clampedRawDt);
     camReq.fovDeg += g_Runtime.cameraKick;
 
-    if (!m_Cameras.empty() && !g_Runtime.middleMouseHeld)
+    if (!m_Cameras.empty())
     {
         if (camReq.active)
         {
