@@ -44,6 +44,7 @@ struct RuntimeState
     float aimPitch{-0.12f};
     glm::vec2 pendingZoomDelta{0.0f};
     bool waitForMouseSample{true};
+    bool mouseCaptured{false};
     float smoothedAirHeight{0.0f};
     float smoothedMotionSpread{0.0f};
     glm::vec3 mainCamPos{1.6f, 10.6f, 23.5f};
@@ -94,7 +95,9 @@ glm::vec3 manualAimDirection()
 void updateManualCamera(float rawDt)
 {
     auto& runtime = g_Runtime;
-    const game::AimCameraContext ctx = runtime.scene.cameraAimContext(runtime.timeManager.alpha());
+    const float alpha = runtime.scene.matchOutcome() == shared::MatchOutcome::Playing
+        ? runtime.timeManager.alpha() : 1.0f;
+    const game::AimCameraContext ctx = runtime.scene.cameraAimContext(alpha);
     const glm::vec3 aim = manualAimDirection();
     const glm::vec3 forward = glm::normalize(glm::vec3{aim.x, 0.0f, aim.z});
     const glm::vec3 right = glm::cross(forward, glm::vec3{0.0f, 1.0f, 0.0f});
@@ -166,7 +169,8 @@ void updateFrameEffects(float rawDt)
             particles.EmitBurst({render::FxKind::Smoke, shell.position, -shell.velocity, 1.0f});
     }
     GLFWwindow* window = glfwGetCurrentContext();
-    const bool debugDown = window && glfwGetKey(window, GLFW_KEY_F11) == GLFW_PRESS;
+    const bool debugDown = runtime.latestFrame.matchOutcome == shared::MatchOutcome::Playing
+        && window && glfwGetKey(window, GLFW_KEY_F11) == GLFW_PRESS;
     if (debugDown && !runtime.debugBurstHeld)
         particles.EmitBurst({render::FxKind::Explosion, runtime.latestFrame.playerPos +
             runtime.scene.playerInterpolatedForwardXZ(1.0f) * 6.0f + glm::vec3{0, 0.5f, 0}, {0, 1, 0}, 1.5f});
@@ -226,7 +230,7 @@ void Application::OnInit()
 {
     AppendCamera(g_Runtime.mainCamPos, glm::vec3{0.0f, 1.0f, 0.0f}, g_Runtime.mainCamFovDeg, -90.0f, -35.0f);
     mouseActiveCamera = -1;
-    glfwSetInputMode(m_Window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+    glfwSetInputMode(m_Window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
     glfwSetInputMode(m_Window, GLFW_LOCK_KEY_MODS, GLFW_TRUE);
 
     // The framework's default mouse button callback captures the cursor and activates its own camera.
@@ -256,12 +260,12 @@ void Application::OnInit()
     g_Runtime.bloom.Init(static_cast<int>(m_ScreenSize.x), static_cast<int>(m_ScreenSize.y)); // [render:bloom]
     g_Runtime.input.reset();
     g_Runtime.timeManager.reset();
-    g_Runtime.scene.reset();
+    g_Runtime.scene.reset(shared::MatchOutcome::Title);
     resetArenaCamera(m_Cameras[0]);
     g_Runtime.latestFrame = g_Runtime.scene.buildFrame(0.0f);
 
     std::println(
-        "[Controls] Mouse: Camera & Aim | WASD: Aim-Relative Move | r: Align Hull | Shift+R / F5: Scene Reset | Shift: Boost | Hold RMB: Zoom+Slow -> LMB: Fire | Hold LMB >=1.2s: Charge Zoom | Space: Explosion Jump | Shift+Space: Enhanced Jump | T / F1: Debug Boxes Toggle | F2: QA | F3: QA-12 | ESC: Quit");
+        "[Controls] Enter: Start/Retry | Mouse: Camera & Aim | WASD: Aim-Relative Move | r: Align Hull | Shift+R / F5: Scene Reset | Shift: Boost | Hold RMB: Zoom+Slow -> LMB: Fire | Hold LMB >=1.2s: Charge Zoom | Space: Explosion Jump | Shift+Space: Enhanced Jump | T / F1: Debug Boxes Toggle | F2: QA | F3: QA-12 | ESC: Quit");
 }
 
 void Application::OnKeyEvent(int key, int action, int mods)
@@ -299,11 +303,15 @@ void Application::OnKeyEvent(int key, int action, int mods)
 
 void Application::OnMouseButtonEvent(int button, int action, int /*mods*/)
 {
-    g_Runtime.input.onMouseButton(button, action);
+    if (g_Runtime.mouseCaptured)
+        g_Runtime.input.onMouseButton(button, action);
 }
 
 void Application::OnCursorMoveEvent(float xPos, float yPos)
 {
+    if (!g_Runtime.mouseCaptured)
+        return;
+
     if (g_Runtime.waitForMouseSample)
     {
         g_Runtime.input.resyncCursor();
@@ -356,8 +364,18 @@ void Application::Update()
         }
     }
 
+    const bool inCombat = g_Runtime.scene.matchOutcome() == shared::MatchOutcome::Playing;
+    if (inCombat != g_Runtime.mouseCaptured)
+    {
+        g_Runtime.mouseCaptured = inCombat;
+        g_Runtime.input.reset();
+        g_Runtime.pendingZoomDelta = glm::vec2{0.0f};
+        g_Runtime.waitForMouseSample = true;
+        glfwSetInputMode(m_Window, GLFW_CURSOR, inCombat ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+    }
+
     updateManualCamera(clampedRawDt);
-    const float renderAlpha = g_Runtime.timeManager.alpha();
+    const float renderAlpha = inCombat ? g_Runtime.timeManager.alpha() : 1.0f;
     const game::TickCommand pending = g_Runtime.input.peekCommand();
     g_Runtime.scene.updateRealTime(
         clampedRawDt,
@@ -411,6 +429,7 @@ void Application::Update()
     const std::string_view outcomeLabel =
         (g_Runtime.latestFrame.matchOutcome == shared::MatchOutcome::Victory) ? "VICTORY"
         : (g_Runtime.latestFrame.matchOutcome == shared::MatchOutcome::Defeat) ? "DEFEAT"
+        : (g_Runtime.latestFrame.matchOutcome == shared::MatchOutcome::Title) ? "ENTER TO START"
         : "COMBAT";
     std::string nextTitle = std::format(
         "Chaos Tank Arena | {} | HP: {}/{} | Enemies: {}/{} | Focus: {} | Zoom: {} ({:.2f}x, {:.0f}deg) | Shift+R:Reset",
@@ -466,7 +485,8 @@ void Application::Render(const glm::mat4& viewMatrix, const glm::mat4& projectio
 
     g_Runtime.skybox.draw(viewMatrix, projectionMatrix); // [render:skybox] Draw before other objects.
     g_Runtime.previewRenderer.draw(g_Runtime.latestFrame, viewMatrix, projectionMatrix);
-    g_Runtime.texturedDemo.Draw(viewMatrix, projectionMatrix); // [render:textured] multi-texture test cube
+    if (g_Runtime.latestFrame.debugOverlay)
+        g_Runtime.texturedDemo.Draw(viewMatrix, projectionMatrix); // [render:textured] multi-texture test cube
     g_Runtime.particleFx.Draw(viewMatrix, projectionMatrix); // [render:particles] After opaque objects, depth write off.
 
     // [render:bloom] All 3D drawing above this line, HUD below.

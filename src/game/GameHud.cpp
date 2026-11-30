@@ -80,6 +80,7 @@ std::array<std::uint8_t, 7> glyphRows(char ch)
     case 'G': return {14, 17, 16, 23, 17, 17, 15};
     case 'H': return {17, 17, 17, 31, 17, 17, 17};
     case 'I': return {14, 4, 4, 4, 4, 4, 14};
+    case 'J': return {7, 2, 2, 2, 18, 18, 12};
     case 'K': return {17, 18, 20, 24, 20, 18, 17};
     case 'L': return {16, 16, 16, 16, 16, 16, 31};
     case 'M': return {17, 27, 21, 21, 17, 17, 17};
@@ -254,161 +255,177 @@ void GameHud::draw(const shared::RenderFrameSnapshot& frame, const shared::Prese
         }
     };
 
-    // 1. Top-left player status panel (HP, Shift Boost, 1.2s Charge Zoom).
-    const float panelX = 18.0f;
-    const float panelY = 18.0f;
-    const float panelW = 276.0f;
-    const float panelH = 108.0f;
-    pushRect(panelX, panelY, panelW, panelH, glm::vec4{0.05f, 0.07f, 0.11f, 0.78f});
-    pushOutlineRect(panelX, panelY, panelW, panelH, 1.5f, glm::vec4{0.26f, 0.58f, 0.72f, 0.75f});
-
-    const float hpRatio = (frame.playerMaxHp > 0)
-        ? std::clamp(static_cast<float>(frame.playerHp) / static_cast<float>(frame.playerMaxHp), 0.0f, 1.0f)
-        : 0.0f;
-    const glm::vec4 hpColor = (hpRatio > 0.5f)
-        ? glm::vec4{0.24f, 0.88f, 0.46f, 0.95f}
-        : (hpRatio > 0.25f ? glm::vec4{0.96f, 0.76f, 0.18f, 0.95f} : glm::vec4{0.96f, 0.24f, 0.22f, 0.95f});
-    pushText(panelX + 12.0f, panelY + 11.0f, 2.0f, std::format("HP {:3d}/{:3d}", frame.playerHp, frame.playerMaxHp), glm::vec4{0.92f, 0.96f, 1.0f, 0.95f});
-    pushRect(panelX + 12.0f, panelY + 29.0f, panelW - 24.0f, 12.0f, glm::vec4{0.16f, 0.20f, 0.26f, 0.90f});
-    pushRect(panelX + 12.0f, panelY + 29.0f, (panelW - 24.0f) * hpRatio, 12.0f, hpColor);
-
-    const float boostRatio = std::clamp(frame.boostRatio, 0.0f, 1.0f);
-    pushText(panelX + 12.0f, panelY + 48.0f, 1.8f, "BOOST", glm::vec4{0.68f, 0.90f, 1.0f, 0.90f});
-    pushRect(panelX + 92.0f, panelY + 50.0f, panelW - 104.0f, 9.0f, glm::vec4{0.14f, 0.18f, 0.24f, 0.90f});
-    pushRect(panelX + 92.0f, panelY + 50.0f, (panelW - 104.0f) * boostRatio, 9.0f, glm::vec4{0.22f, 0.84f, 1.0f, 0.95f});
-
-    const bool zoomActive =
-        (frame.trickshot.state == shared::TrickshotState::TransitionIn ||
-         frame.trickshot.state == shared::TrickshotState::AimReady);
-    const float chargeRatio = zoomActive ? 1.0f : std::clamp(frame.chargeProgress, 0.0f, 1.0f);
-    pushText(panelX + 12.0f, panelY + 74.0f, 1.8f, zoomActive ? "ZOOM ON" : "CHARGE", glm::vec4{1.0f, 0.88f, 0.42f, 0.92f});
-    pushRect(panelX + 92.0f, panelY + 76.0f, panelW - 104.0f, 9.0f, glm::vec4{0.14f, 0.18f, 0.24f, 0.90f});
-    pushRect(
-        panelX + 92.0f,
-        panelY + 76.0f,
-        (panelW - 104.0f) * chargeRatio,
-        9.0f,
-        zoomActive ? glm::vec4{1.0f, 0.56f, 0.16f, 0.96f} : glm::vec4{1.0f, 0.84f, 0.22f, 0.95f});
-
-    // 2. Top-right enemy & time-scale status card.
-    const float rightW = 224.0f;
-    const float rightX = winW - rightW - 18.0f;
-    const float rightY = 18.0f;
-    const float rightH = 74.0f;
-    pushRect(rightX, rightY, rightW, rightH, glm::vec4{0.05f, 0.07f, 0.11f, 0.78f});
-    pushOutlineRect(rightX, rightY, rightW, rightH, 1.5f, glm::vec4{0.78f, 0.36f, 0.28f, 0.78f});
-    pushText(
-        rightX + 12.0f,
-        rightY + 12.0f,
-        2.0f,
-        std::format("ENEMY {}/{}", frame.aliveEnemies, frame.totalEnemies),
-        glm::vec4{1.0f, 0.88f, 0.84f, 0.96f});
-
-    for (std::uint32_t i = 0; i < frame.totalEnemies; ++i)
+    const bool isTitle = frame.matchOutcome == shared::MatchOutcome::Title;
+    if (!isTitle)
     {
-        const bool alivePip = i < frame.aliveEnemies;
-        const float pipX = rightX + 14.0f + static_cast<float>(i) * 26.0f;
-        const float pipY = rightY + 36.0f;
+        // 1. Top-left player status panel (HP, Shift Boost, 1.2s Charge Zoom).
+        const float panelX = 18.0f;
+        const float panelY = 18.0f;
+        const float panelW = 276.0f;
+        const float panelH = 108.0f;
+        pushRect(panelX, panelY, panelW, panelH, glm::vec4{0.05f, 0.07f, 0.11f, 0.78f});
+        pushOutlineRect(panelX, panelY, panelW, panelH, 1.5f, glm::vec4{0.26f, 0.58f, 0.72f, 0.75f});
+
+        const float hpRatio = (frame.playerMaxHp > 0)
+            ? std::clamp(static_cast<float>(frame.playerHp) / static_cast<float>(frame.playerMaxHp), 0.0f, 1.0f)
+            : 0.0f;
+        const glm::vec4 hpColor = (hpRatio > 0.5f)
+            ? glm::vec4{0.24f, 0.88f, 0.46f, 0.95f}
+            : (hpRatio > 0.25f ? glm::vec4{0.96f, 0.76f, 0.18f, 0.95f} : glm::vec4{0.96f, 0.24f, 0.22f, 0.95f});
+        pushText(panelX + 12.0f, panelY + 11.0f, 2.0f, std::format("HP {:3d}/{:3d}", frame.playerHp, frame.playerMaxHp), glm::vec4{0.92f, 0.96f, 1.0f, 0.95f});
+        pushRect(panelX + 12.0f, panelY + 29.0f, panelW - 24.0f, 12.0f, glm::vec4{0.16f, 0.20f, 0.26f, 0.90f});
+        pushRect(panelX + 12.0f, panelY + 29.0f, (panelW - 24.0f) * hpRatio, 12.0f, hpColor);
+
+        const float boostRatio = std::clamp(frame.boostRatio, 0.0f, 1.0f);
+        pushText(panelX + 12.0f, panelY + 48.0f, 1.8f, "BOOST", glm::vec4{0.68f, 0.90f, 1.0f, 0.90f});
+        pushRect(panelX + 92.0f, panelY + 50.0f, panelW - 104.0f, 9.0f, glm::vec4{0.14f, 0.18f, 0.24f, 0.90f});
+        pushRect(panelX + 92.0f, panelY + 50.0f, (panelW - 104.0f) * boostRatio, 9.0f, glm::vec4{0.22f, 0.84f, 1.0f, 0.95f});
+
+        const bool zoomActive =
+            (frame.trickshot.state == shared::TrickshotState::TransitionIn ||
+             frame.trickshot.state == shared::TrickshotState::AimReady);
+        const float chargeRatio = zoomActive ? 1.0f : std::clamp(frame.chargeProgress, 0.0f, 1.0f);
+        pushText(panelX + 12.0f, panelY + 74.0f, 1.8f, zoomActive ? "ZOOM ON" : "CHARGE", glm::vec4{1.0f, 0.88f, 0.42f, 0.92f});
+        pushRect(panelX + 92.0f, panelY + 76.0f, panelW - 104.0f, 9.0f, glm::vec4{0.14f, 0.18f, 0.24f, 0.90f});
         pushRect(
-            pipX,
-            pipY,
-            18.0f,
-            12.0f,
-            alivePip ? glm::vec4{0.96f, 0.34f, 0.22f, 0.95f} : glm::vec4{0.24f, 0.26f, 0.30f, 0.75f});
-    }
+            panelX + 92.0f,
+            panelY + 76.0f,
+            (panelW - 104.0f) * chargeRatio,
+            9.0f,
+            zoomActive ? glm::vec4{1.0f, 0.56f, 0.16f, 0.96f} : glm::vec4{1.0f, 0.84f, 0.22f, 0.95f});
 
-    if (frame.trickshot.timeScale < 0.98f)
-    {
+        // 2. Top-right enemy & time-scale status card.
+        const float rightW = 224.0f;
+        const float rightX = winW - rightW - 18.0f;
+        const float rightY = 18.0f;
+        const float rightH = 74.0f;
+        pushRect(rightX, rightY, rightW, rightH, glm::vec4{0.05f, 0.07f, 0.11f, 0.78f});
+        pushOutlineRect(rightX, rightY, rightW, rightH, 1.5f, glm::vec4{0.78f, 0.36f, 0.28f, 0.78f});
         pushText(
-            rightX + 94.0f,
-            rightY + 36.0f,
-            1.8f,
-            std::format("SLOW {:.2f}X", frame.trickshot.timeScale),
-            glm::vec4{0.32f, 0.96f, 1.0f, 0.95f});
-    }
+            rightX + 12.0f,
+            rightY + 12.0f,
+            2.0f,
+            std::format("ENEMY {}/{}", frame.aliveEnemies, frame.totalEnemies),
+            glm::vec4{1.0f, 0.88f, 0.84f, 0.96f});
 
-    // 3. Cursor reticle + projected 3D muzzle impact marker.
-    if (frame.matchOutcome == shared::MatchOutcome::Playing)
-    {
-        const glm::vec2 reticlePos{winW * 0.5f, winH * 0.5f};
-        const glm::vec4 aimAccent = frame.canHitEnemy
-            ? glm::vec4{1.0f, 0.38f, 0.10f, 0.96f}
-            : glm::vec4{0.24f, 0.92f, 1.0f, 0.90f};
-
-        const float gap = zoomActive ? 8.0f : 6.0f;
-        const float arm = zoomActive ? 16.0f : 11.0f;
-        pushSegment(reticlePos + glm::vec2{-gap - arm, 0.0f}, reticlePos + glm::vec2{-gap, 0.0f}, 2.0f, aimAccent);
-        pushSegment(reticlePos + glm::vec2{gap, 0.0f}, reticlePos + glm::vec2{gap + arm, 0.0f}, 2.0f, aimAccent);
-        pushSegment(reticlePos + glm::vec2{0.0f, -gap - arm}, reticlePos + glm::vec2{0.0f, -gap}, 2.0f, aimAccent);
-        pushSegment(reticlePos + glm::vec2{0.0f, gap}, reticlePos + glm::vec2{0.0f, gap + arm}, 2.0f, aimAccent);
-
-        if (chargeRatio > 0.02f)
+        for (std::uint32_t i = 0; i < frame.totalEnemies; ++i)
         {
-            pushArc(
-                reticlePos,
-                22.0f,
-                -glm::half_pi<float>(),
-                -glm::half_pi<float>() + glm::two_pi<float>() * chargeRatio,
-                24,
-                2.5f,
-                glm::vec4{1.0f, 0.86f, 0.24f, 0.92f});
+            const bool alivePip = i < frame.aliveEnemies;
+            const float pipX = rightX + 14.0f + static_cast<float>(i) * 26.0f;
+            const float pipY = rightY + 36.0f;
+            pushRect(
+                pipX,
+                pipY,
+                18.0f,
+                12.0f,
+                alivePip ? glm::vec4{0.96f, 0.34f, 0.22f, 0.95f} : glm::vec4{0.24f, 0.26f, 0.30f, 0.75f});
         }
 
-        // Project true 3D muzzle impact point onto window coordinates.
-        const glm::vec4 vp{
-            static_cast<float>(view.viewport.x),
-            static_cast<float>(view.viewport.y),
-            static_cast<float>(view.viewport.z),
-            static_cast<float>(view.viewport.w)};
-        const glm::vec4 clip = view.projection * view.view * glm::vec4{frame.impactPoint, 1.0f};
-        if (clip.w > 1e-4f && vp.z > 1.0f && vp.w > 1.0f)
+        if (frame.trickshot.timeScale < 0.98f)
         {
-            const glm::vec3 fbPt = glm::project(frame.impactPoint, view.view, view.projection, vp);
-            const float scaleToWinX = winW / vp.z;
-            const float scaleToWinY = winH / vp.w;
-            const glm::vec2 impactScreen{
-                (fbPt.x - vp.x) * scaleToWinX,
-                winH - (fbPt.y - vp.y) * scaleToWinY};
+            pushText(
+                rightX + 94.0f,
+                rightY + 36.0f,
+                1.8f,
+                std::format("SLOW {:.2f}X", frame.trickshot.timeScale),
+                glm::vec4{0.32f, 0.96f, 1.0f, 0.95f});
+        }
 
-            if (impactScreen.x >= -32.0f && impactScreen.x <= winW + 32.0f &&
-                impactScreen.y >= -32.0f && impactScreen.y <= winH + 32.0f)
+        // 3. Cursor reticle + projected 3D muzzle impact marker.
+        if (frame.matchOutcome == shared::MatchOutcome::Playing)
+        {
+            const glm::vec2 reticlePos{winW * 0.5f, winH * 0.5f};
+            const glm::vec4 aimAccent = frame.canHitEnemy
+                ? glm::vec4{1.0f, 0.38f, 0.10f, 0.96f}
+                : glm::vec4{0.24f, 0.92f, 1.0f, 0.90f};
+
+            const float gap = zoomActive ? 8.0f : 6.0f;
+            const float arm = zoomActive ? 16.0f : 11.0f;
+            pushSegment(reticlePos + glm::vec2{-gap - arm, 0.0f}, reticlePos + glm::vec2{-gap, 0.0f}, 2.0f, aimAccent);
+            pushSegment(reticlePos + glm::vec2{gap, 0.0f}, reticlePos + glm::vec2{gap + arm, 0.0f}, 2.0f, aimAccent);
+            pushSegment(reticlePos + glm::vec2{0.0f, -gap - arm}, reticlePos + glm::vec2{0.0f, -gap}, 2.0f, aimAccent);
+            pushSegment(reticlePos + glm::vec2{0.0f, gap}, reticlePos + glm::vec2{0.0f, gap + arm}, 2.0f, aimAccent);
+
+            if (chargeRatio > 0.02f)
             {
-                const float mismatch = glm::distance(reticlePos, impactScreen);
-                if (mismatch > 18.0f)
-                    pushSegment(reticlePos, impactScreen, 1.2f, glm::vec4{aimAccent.r, aimAccent.g, aimAccent.b, 0.36f});
+                pushArc(
+                    reticlePos,
+                    22.0f,
+                    -glm::half_pi<float>(),
+                    -glm::half_pi<float>() + glm::two_pi<float>() * chargeRatio,
+                    24,
+                    2.5f,
+                    glm::vec4{1.0f, 0.86f, 0.24f, 0.92f});
+            }
 
-                const float d = frame.canHitEnemy ? 9.5f : 6.5f;
-                pushSegment(impactScreen + glm::vec2{0.0f, -d}, impactScreen + glm::vec2{d, 0.0f}, 2.0f, aimAccent);
-                pushSegment(impactScreen + glm::vec2{d, 0.0f}, impactScreen + glm::vec2{0.0f, d}, 2.0f, aimAccent);
-                pushSegment(impactScreen + glm::vec2{0.0f, d}, impactScreen + glm::vec2{-d, 0.0f}, 2.0f, aimAccent);
-                pushSegment(impactScreen + glm::vec2{-d, 0.0f}, impactScreen + glm::vec2{0.0f, -d}, 2.0f, aimAccent);
+            // Project true 3D muzzle impact point onto window coordinates.
+            const glm::vec4 vp{
+                static_cast<float>(view.viewport.x),
+                static_cast<float>(view.viewport.y),
+                static_cast<float>(view.viewport.z),
+                static_cast<float>(view.viewport.w)};
+            const glm::vec4 clip = view.projection * view.view * glm::vec4{frame.impactPoint, 1.0f};
+            if (clip.w > 1e-4f && vp.z > 1.0f && vp.w > 1.0f)
+            {
+                const glm::vec3 fbPt = glm::project(frame.impactPoint, view.view, view.projection, vp);
+                const float scaleToWinX = winW / vp.z;
+                const float scaleToWinY = winH / vp.w;
+                const glm::vec2 impactScreen{
+                    (fbPt.x - vp.x) * scaleToWinX,
+                    winH - (fbPt.y - vp.y) * scaleToWinY};
+
+                if (impactScreen.x >= -32.0f && impactScreen.x <= winW + 32.0f &&
+                    impactScreen.y >= -32.0f && impactScreen.y <= winH + 32.0f)
+                {
+                    const float mismatch = glm::distance(reticlePos, impactScreen);
+                    if (mismatch > 18.0f)
+                        pushSegment(reticlePos, impactScreen, 1.2f, glm::vec4{aimAccent.r, aimAccent.g, aimAccent.b, 0.36f});
+
+                    const float d = frame.canHitEnemy ? 9.5f : 6.5f;
+                    pushSegment(impactScreen + glm::vec2{0.0f, -d}, impactScreen + glm::vec2{d, 0.0f}, 2.0f, aimAccent);
+                    pushSegment(impactScreen + glm::vec2{d, 0.0f}, impactScreen + glm::vec2{0.0f, d}, 2.0f, aimAccent);
+                    pushSegment(impactScreen + glm::vec2{0.0f, d}, impactScreen + glm::vec2{-d, 0.0f}, 2.0f, aimAccent);
+                    pushSegment(impactScreen + glm::vec2{-d, 0.0f}, impactScreen + glm::vec2{0.0f, -d}, 2.0f, aimAccent);
+                }
             }
         }
     }
 
-    // 4. Center match outcome banner (Victory / Defeat + Shift+R prompt).
     if (frame.matchOutcome != shared::MatchOutcome::Playing)
     {
-        const bool won = (frame.matchOutcome == shared::MatchOutcome::Victory);
-        const float bannerW = 420.0f;
-        const float bannerH = 96.0f;
+        const bool won = frame.matchOutcome == shared::MatchOutcome::Victory;
+        const float scale = std::min({1.0f, winW / 540.0f, winH / 260.0f});
+        const float bannerW = (isTitle ? 520.0f : 470.0f) * scale;
+        const float bannerH = (isTitle ? 220.0f : 132.0f) * scale;
         const float bannerX = (winW - bannerW) * 0.5f;
-        const float bannerY = winH * 0.18f;
-        const glm::vec4 borderColor = won
-            ? glm::vec4{0.26f, 0.94f, 0.56f, 0.95f}
-            : glm::vec4{0.98f, 0.28f, 0.24f, 0.95f};
-        pushRect(bannerX, bannerY, bannerW, bannerH, glm::vec4{0.04f, 0.06f, 0.10f, 0.88f});
-        pushOutlineRect(bannerX, bannerY, bannerW, bannerH, 2.5f, borderColor);
+        const float bannerY = (winH - bannerH) * 0.5f;
+        const glm::vec4 accent = isTitle
+            ? glm::vec4{0.40f, 0.87f, 0.98f, 1.0f}
+            : won ? glm::vec4{0.26f, 0.94f, 0.56f, 1.0f} : glm::vec4{0.98f, 0.37f, 0.30f, 1.0f};
+        const glm::vec4 caption{0.92f, 0.95f, 1.0f, 0.95f};
+        const auto centerText = [&](std::string_view text, float offsetY, float size, const glm::vec4& color) {
+            const float pixelSize = size * scale;
+            const float width = (static_cast<float>(text.size()) * 6.0f - 1.0f) * pixelSize;
+            pushText((winW - width) * 0.5f, bannerY + offsetY * scale, pixelSize, text, color);
+        };
 
-        const std::string_view headline = won ? "VICTORY" : "DEFEAT";
-        const float headlineScale = 4.2f;
-        const float headlineW = static_cast<float>(headline.size()) * 6.0f * headlineScale;
-        pushText((winW - headlineW) * 0.5f, bannerY + 18.0f, headlineScale, headline, borderColor);
-
-        const std::string_view subline = "PRESS SHIFT+R TO RESTART";
-        const float subScale = 2.0f;
-        const float subW = static_cast<float>(subline.size()) * 6.0f * subScale;
-        pushText((winW - subW) * 0.5f, bannerY + 62.0f, subScale, subline, glm::vec4{0.92f, 0.95f, 1.0f, 0.95f});
+        pushRect(0.0f, 0.0f, winW, winH, glm::vec4{0.02f, 0.03f, 0.07f, 0.34f});
+        pushRect(bannerX, bannerY, bannerW, bannerH, glm::vec4{0.04f, 0.06f, 0.10f, 0.95f});
+        pushOutlineRect(bannerX, bannerY, bannerW, bannerH, 2.0f * scale, accent);
+        if (isTitle)
+        {
+            centerText("CHAOS TANK ARENA", 22.0f, 4.0f, accent);
+            centerText("DEFEAT BOTH ENEMY TANKS", 64.0f, 2.0f, caption);
+            centerText("WASD MOVE  /  MOUSE AIM", 97.0f, 1.9f, caption);
+            centerText("LMB FIRE  /  HOLD RMB TO ZOOM", 118.0f, 1.9f, caption);
+            centerText("SPACE JUMP  /  SHIFT+SPACE LONG JUMP", 139.0f, 1.9f, caption);
+            centerText("ENTER START  /  ESC QUIT", 178.0f, 2.5f, accent);
+        }
+        else
+        {
+            centerText(won ? "VICTORY" : "DEFEAT", 24.0f, 4.8f, accent);
+            centerText("ENTER RETRY  /  ESC QUIT", 80.0f, 2.4f, caption);
+        }
     }
 
     if (vertices_.empty())

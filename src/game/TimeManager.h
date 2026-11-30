@@ -30,6 +30,7 @@ struct TickCommand
     glm::vec3 aimDirection{0.0f, 0.0f, -1.0f};
     glm::vec2 zoomMouseDelta{0.0f};
     bool alignHullRequested{false};
+    bool startRequested{false};
     bool restartRequested{false};
     bool toggleDebugRequested{false};
     bool despawnSelectedTargetRequested{false};
@@ -55,7 +56,8 @@ private:
     bool s_{false};
     bool a_{false};
     bool d_{false};
-    bool shift_{false};
+    bool leftShift_{false};
+    bool rightShift_{false};
     bool arrowLeft_{false};
     bool arrowRight_{false};
     bool arrowUp_{false};
@@ -78,6 +80,7 @@ private:
     bool explosionToggleQueued_{false};
     bool enhancedJumpQueued_{false};
     bool alignHullQueued_{false};
+    bool startQueued_{false};
     bool restartQueued_{false};
     bool toggleDebugQueued_{false};
     bool despawnSelectedTargetQueued_{false};

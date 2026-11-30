@@ -433,7 +433,7 @@ EntityId ArenaScene::spawnEnemy(
     return enemies_.back().id;
 }
 
-void ArenaScene::reset()
+void ArenaScene::reset(shared::MatchOutcome initialOutcome)
 {
     floorBox_ = OBB{};
     floorBox_.center = glm::vec3{0.0f, -kFloorHalfThickness, 0.0f};
@@ -504,7 +504,7 @@ void ArenaScene::reset()
     worldAimPoint_ = enemies_.front().tank.evaluatePose().turretOBB.center;
     player_.aimAt(worldAimPoint_, true);
     totalTargetHits_ = 0;
-    matchOutcome_ = shared::MatchOutcome::Playing;
+    matchOutcome_ = initialOutcome;
     displayedColliders_ = gatherColliders(false, 0.0f);
 
     std::println(
@@ -534,8 +534,8 @@ void ArenaScene::updateRealTime(
     const EnemyEntity* selected = findAliveEnemy(trickshot_.selectedTargetId());
     const bool targetAlive = (selected != nullptr);
     const glm::vec3 playerRenderPos = player_.interpolatedPosition(renderAlpha);
-    const glm::vec3 targetRenderPos = targetAlive ? selected->tank.evaluatePose(renderAlpha).turretOBB.center : glm::vec3{0.0f};
-    const TankPose playerPose = player_.evaluatePose(renderAlpha);
+    const glm::vec3 targetRenderPos = targetAlive ? selected->tank.evaluatePose(renderAlpha, &ramp_).turretOBB.center : glm::vec3{0.0f};
+    const TankPose playerPose = player_.evaluatePose(renderAlpha, &ramp_);
 
     trickshot_.update(
         clampedDt,
@@ -551,7 +551,7 @@ void ArenaScene::updateRealTime(
         playerPose.muzzleForward,
         targetRenderPos - glm::vec3{0.0f, 0.9f, 0.0f});
 
-    if (trickshot_.isZoomActive())
+    if (allowCombatZoom && trickshot_.isZoomActive())
     {
         const glm::vec3 aimOrigin = playerRenderPos + glm::vec3{0.0f, 1.35f, 0.0f};
         const glm::vec3 targetCenter = targetRenderPos;
@@ -592,14 +592,14 @@ AimCameraContext ArenaScene::cameraAimContext(float alpha) const
 
     if (const EnemyEntity* selected = findAliveEnemy(trickshot_.selectedTargetId()))
     {
-        ctx.aimPoint = selected->tank.evaluatePose(alpha).turretOBB.center;
+        ctx.aimPoint = selected->tank.evaluatePose(alpha, &ramp_).turretOBB.center;
         ctx.hasTargetFocus = true;
         return ctx;
     }
 
     if (const EnemyEntity* hovered = findAliveEnemy(hoveredEnemyId_))
     {
-        ctx.aimPoint = hovered->tank.evaluatePose(alpha).turretOBB.center;
+        ctx.aimPoint = hovered->tank.evaluatePose(alpha, &ramp_).turretOBB.center;
         ctx.hasTargetFocus = true;
         return ctx;
     }
@@ -647,7 +647,9 @@ void ArenaScene::firePlayerCannon(bool ignoreCooldown)
 
 bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedView& view)
 {
-    if (cmd.restartRequested)
+    const bool canStart = cmd.startRequested && matchOutcome_ != shared::MatchOutcome::Playing;
+    const bool canRestart = cmd.restartRequested && matchOutcome_ != shared::MatchOutcome::Title;
+    if (canStart || canRestart)
     {
         reset();
         return true;
@@ -655,6 +657,8 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
 
     if (cmd.toggleDebugRequested)
         debugOverlay_ = !debugOverlay_;
+    if (matchOutcome_ != shared::MatchOutcome::Playing)
+        return false;
 
     if (cmd.despawnSelectedTargetRequested)
     {
@@ -678,7 +682,7 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
         trickshot_.beginZoom(ZoomTriggerSource::RightMouse, p.muzzleForward);
     }
 
-    if ((!playerCanAct || cmd.rmbReleased) && trickshot_.isRightMouseZoom())
+    if (cmd.rmbReleased && !cmd.rmbHeld && trickshot_.isRightMouseZoom())
         trickshot_.endZoom("RMB Released", playerCanAct && player_.isAirborne());
 
     trickshot_.adjustZoomAim(cmd.zoomMouseDelta);
@@ -772,10 +776,13 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
 
     if (playerCanAct && cmd.explosionToggleRequested)
     {
-        if (player_.isAirborne() && !player_.isInRecoilHop())
+        if (player_.isAirborne())
         {
-            trickshot_.toggleMildAirborneSlow();
-            std::println("[CP02] Airborne Mild Slow Toggle (Space) | TimeScale={:.2f}x", trickshot_.timeScale());
+            if (!player_.isInRecoilHop())
+            {
+                trickshot_.toggleMildAirborneSlow();
+                std::println("[CP02] Airborne Mild Slow Toggle (Space) | TimeScale={:.2f}x", trickshot_.timeScale());
+            }
         }
         else
         {
@@ -994,13 +1001,13 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
         {
             matchOutcome_ = shared::MatchOutcome::Defeat;
             trickshot_.endZoom("Player Defeated", false);
-            std::println("[CP05] Match Result: DEFEAT | Press Shift+R (or F5) to restart");
+            std::println("[CP05] Match Result: DEFEAT | Press Enter, Shift+R or F5 to restart");
         }
         else if (!enemies_.empty() && aliveCount == 0)
         {
             matchOutcome_ = shared::MatchOutcome::Victory;
             trickshot_.endZoom("All Enemies Defeated", player_.isAirborne());
-            std::println("[CP05] Match Result: VICTORY | Press Shift+R (or F5) to restart");
+            std::println("[CP05] Match Result: VICTORY | Press Enter, Shift+R or F5 to restart");
         }
     }
     return false;
@@ -1047,7 +1054,7 @@ std::vector<TraceCollider> ArenaScene::gatherColliders(bool interpolated, float 
 
     if (player_.alive())
     {
-        const TankPose p = interpolated ? player_.evaluatePose(alpha) : player_.evaluatePose();
+        const TankPose p = interpolated ? player_.evaluatePose(alpha, &ramp_) : player_.evaluatePose();
         colliders.push_back({player_.id(), PartKind::Body, p.bodyOBB});
         colliders.push_back({player_.id(), PartKind::Turret, p.turretOBB});
         colliders.push_back({player_.id(), PartKind::Barrel, p.barrelOBB});
@@ -1058,7 +1065,7 @@ std::vector<TraceCollider> ArenaScene::gatherColliders(bool interpolated, float 
         if (!enemy.tank.alive())
             continue;
 
-        const TankPose e = interpolated ? enemy.tank.evaluatePose(alpha) : enemy.tank.evaluatePose();
+        const TankPose e = interpolated ? enemy.tank.evaluatePose(alpha, &ramp_) : enemy.tank.evaluatePose();
         colliders.push_back({enemy.id, PartKind::Body, e.bodyOBB});
         colliders.push_back({enemy.id, PartKind::Turret, e.turretOBB});
         colliders.push_back({enemy.id, PartKind::Barrel, e.barrelOBB});
@@ -1146,7 +1153,10 @@ glm::vec3 ArenaScene::traceAimRay(
 void ArenaScene::primeDrum(Drum& drum)
 {
     if (drum.phase == DrumPhase::Intact)
+    {
         drum.phase = DrumPhase::Primed;
+        drum.phaseElapsed = 0.0f;
+    }
 }
 
 void ArenaScene::updateDrums(float dt)
@@ -1167,6 +1177,8 @@ void ArenaScene::updateDrums(float dt)
 
 void ArenaScene::explodeDrum(Drum& drum)
 {
+    if (drum.phase != DrumPhase::Primed)
+        return;
     drum.phase = DrumPhase::Blast;
     drum.phaseElapsed = 0.0f;
     const auto center = drum.box.center;
@@ -1334,7 +1346,7 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
     displayedColliders_ = gatherColliders(true, alpha);
 
     PreviewFrame frame{};
-    const auto muzzle = player_.evaluatePose(alpha);
+    const auto muzzle = player_.evaluatePose(alpha, &ramp_);
     const auto end = muzzle.muzzleOrigin + muzzle.muzzleForward *
         (player_.spec().projectileSpeed * player_.spec().projectileLifetimeSec);
     const auto aim = Physics::traceSegment(muzzle.barrelHingeWorld, end, displayedColliders_, player_.id());
@@ -1459,7 +1471,7 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
 
     appendTankPreview(
         frame,
-        player_.evaluatePose(alpha),
+        player_.evaluatePose(alpha, &ramp_),
         glm::vec3{0.24f, 0.62f, 0.36f},
         debugOverlay_,
         true,
@@ -1483,7 +1495,7 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
 
         appendTankPreview(
             frame,
-            enemy.tank.evaluatePose(alpha),
+            enemy.tank.evaluatePose(alpha, &ramp_),
             enemyBoxColor,
             debugOverlay_ && enemy.tank.alive(),
             false,

@@ -33,8 +33,10 @@ void InputBuffer::onKey(int key, int action, int mods)
         d_ = pressed;
         break;
     case GLFW_KEY_LEFT_SHIFT:
+        leftShift_ = pressed;
+        break;
     case GLFW_KEY_RIGHT_SHIFT:
-        shift_ = pressed;
+        rightShift_ = pressed;
         break;
     case GLFW_KEY_LEFT:
         arrowLeft_ = pressed;
@@ -60,18 +62,23 @@ void InputBuffer::onKey(int key, int action, int mods)
         if (pressed)
         {
             explosionToggleQueued_ = true;
-            enhancedJumpQueued_ = enhancedJumpQueued_ || (mods & GLFW_MOD_SHIFT) != 0 || shift_;
+            enhancedJumpQueued_ = enhancedJumpQueued_ || (mods & GLFW_MOD_SHIFT) != 0 || leftShift_ || rightShift_;
         }
         break;
     case GLFW_KEY_R:
         if (pressed)
         {
-            const bool shiftActive = ((mods & GLFW_MOD_SHIFT) != 0) || shift_;
+            const bool shiftActive = ((mods & GLFW_MOD_SHIFT) != 0) || leftShift_ || rightShift_;
             if (shiftActive)
                 restartQueued_ = true;
             else
                 alignHullQueued_ = true;
         }
+        break;
+    case GLFW_KEY_ENTER:
+    case GLFW_KEY_KP_ENTER:
+        if (pressed)
+            startQueued_ = true;
         break;
     case GLFW_KEY_F5:
         if (pressed)
@@ -147,7 +154,7 @@ TickCommand InputBuffer::peekCommand() const
     TickCommand cmd{};
     cmd.moveForward = (w_ ? 1.0f : 0.0f) - (s_ ? 1.0f : 0.0f);
     cmd.moveRight = (d_ ? 1.0f : 0.0f) - (a_ ? 1.0f : 0.0f);
-    cmd.boostActive = shift_;
+    cmd.boostActive = leftShift_ || rightShift_;
     cmd.manualTurretTurn = (arrowLeft_ ? 1.0f : 0.0f) - (arrowRight_ ? 1.0f : 0.0f);
     cmd.manualBarrelPitch = (arrowUp_ ? 1.0f : 0.0f) - (arrowDown_ ? 1.0f : 0.0f);
     cmd.cursorPos = cursorPos_;
@@ -163,6 +170,7 @@ TickCommand InputBuffer::peekCommand() const
     cmd.explosionToggleRequested = explosionToggleQueued_;
     cmd.enhancedJumpRequested = enhancedJumpQueued_;
     cmd.alignHullRequested = alignHullQueued_;
+    cmd.startRequested = startQueued_;
     cmd.restartRequested = restartQueued_;
     cmd.toggleDebugRequested = toggleDebugQueued_;
     cmd.despawnSelectedTargetRequested = despawnSelectedTargetQueued_;
@@ -178,6 +186,7 @@ glm::vec2 InputBuffer::consumeRawMouseDelta()
 
 void InputBuffer::consumeOneShot()
 {
+    startQueued_ = false;
     enhancedJumpQueued_ = false;
     cursorMovedQueued_ = false;
     fireQueued_ = false;
@@ -193,13 +202,15 @@ void InputBuffer::consumeOneShot()
 
 void InputBuffer::reset()
 {
+    startQueued_ = false;
     enhancedJumpQueued_ = false;
     cursorInitialized_ = false;
     w_ = false;
     s_ = false;
     a_ = false;
     d_ = false;
-    shift_ = false;
+    leftShift_ = false;
+    rightShift_ = false;
     arrowLeft_ = false;
     arrowRight_ = false;
     arrowUp_ = false;

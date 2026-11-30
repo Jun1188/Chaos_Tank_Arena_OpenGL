@@ -98,7 +98,7 @@ public:
     void aimAt(const glm::vec3& worldTarget, bool syncPrev = false);
 
     TankPose evaluatePose() const;
-    TankPose evaluatePose(float alpha) const;
+    TankPose evaluatePose(float alpha, const RampSurface* ramp = nullptr) const;
     glm::vec3 interpolatedPosition(float alpha) const;
     glm::vec3 interpolatedForwardXZ(float alpha) const;
 

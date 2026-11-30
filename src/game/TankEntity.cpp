@@ -769,13 +769,16 @@ TankPose TankEntity::evaluatePose() const
     return evaluateFromState(curr_);
 }
 
-TankPose TankEntity::evaluatePose(float alpha) const
+TankPose TankEntity::evaluatePose(float alpha, const RampSurface* ramp) const
 {
     const float t = std::clamp(alpha, 0.0f, 1.0f);
     ControlState blended{};
     blended.bodyPos = glm::mix(prev_.bodyPos, curr_.bodyPos, t);
     blended.bodyRot = glm::normalize(glm::slerp(prev_.bodyRot, curr_.bodyRot, t));
-    blended.bodyPos.y = std::max(blended.bodyPos.y, minBodyYAboveSurface(blended.bodyRot, spec_));
+    const float supportedHeight = ramp && (prev_.onRamp || curr_.onRamp)
+        ? ramp->heightAt(blended.bodyPos.x, blended.bodyPos.z)
+        : 0.0f;
+    blended.bodyPos.y = std::max(blended.bodyPos.y, supportedHeight + minBodyYAboveSurface(blended.bodyRot, spec_));
     blended.bodyYaw = lerpAngle(prev_.bodyYaw, curr_.bodyYaw, t);
     blended.bodyPitch = glm::mix(prev_.bodyPitch, curr_.bodyPitch, t);
     blended.turretYaw = lerpAngle(prev_.turretYaw, curr_.turretYaw, t);

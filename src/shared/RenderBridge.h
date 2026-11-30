@@ -130,6 +130,7 @@ enum class MatchOutcome : std::uint8_t
     Playing = 0,
     Victory,
     Defeat,
+    Title,
 };
 
 struct FXEvent

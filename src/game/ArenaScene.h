@@ -107,7 +107,7 @@ struct AimCameraContext
 class ArenaScene
 {
 public:
-    void reset();
+    void reset(shared::MatchOutcome initialOutcome = shared::MatchOutcome::Playing);
     void updateRealTime(
         float rawDt,
         float renderAlpha,
@@ -200,7 +200,7 @@ private:
     EntityId nextEntityId_{1};
     std::uint32_t totalTargetHits_{0};
     shared::MatchOutcome matchOutcome_{shared::MatchOutcome::Playing};
-    bool debugOverlay_{true};
+    bool debugOverlay_{false};
     friend void runCp04UnitChecks();
     friend void runCp05UnitChecks();
 };
