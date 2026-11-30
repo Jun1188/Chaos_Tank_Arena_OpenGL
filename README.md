@@ -29,7 +29,11 @@ assimp
 1. 저장소를 clone한다. 초기 설정 PR 병합 전에는 `git switch codex/junyoung-setup`으로 설정 브랜치를 연다. 병합 후에는 최신 `main`에서 시작한다.
 2. 각자 [ComputerGraphics.zip](https://drive.google.com/file/d/1FNkOfKsmY0-IKXOrCCD4LBZ7MYmNH08K/view)을 받아 [프레임워크 배치 안내](framework/README.md)에 따라 압축을 푼다.
 3. C++ 데스크톱 개발 구성, MSVC v145, Windows 10 이상 SDK가 있는 Visual Studio에서 저장소 루트의 `ChaosTankArena.slnx`를 연다. `Debug | x64` 또는 `Release | x64`를 선택한다.
-4. 사용자 확인 시 F5를 누른다. 기대 결과는 제목이 `Chaos Tank Arena`인 빈 창이 열리고 닫기 버튼으로 종료되는 것이다. 실행 파일과 필요한 DLL은 `build/x64/<구성>/`에 모인다. 디버거의 작업 디렉터리는 저장소 루트다.
+4. 사용자 확인 시 Visual Studio에서 F5를 누른다. 타이틀에서 `Enter`로 교전을 시작한다. 승패가 결정되면 `Enter`로 재도전한다. `Esc` 또는 창 닫기 버튼으로 종료한다. 실행 파일과 필요한 DLL은 `build/x64/<구성>/`에 모인다. 디버거의 작업 디렉터리는 저장소 루트다.
+
+## 플레이 조작
+
+마우스로 카메라와 포신을 조작한다. `W/S`는 조준 방향 기준 전진·후진, `D/A`는 옆걸음이다. `LMB`로 사격하고 `RMB`를 눌러 줌한다. `Space`는 폭발 도약, `Shift+Space`는 강화 도약이다. `Shift`는 부스트, `r`은 차체 정렬, `Shift+R/F5`는 재시작이다. [구현 및 사용자 검사](docs/GAMEPLAY_IMPLEMENTATION_PLAN.md#cp065)
 
 ## 협업 규칙
 
