@@ -6,6 +6,16 @@
 
 namespace game::Physics
 {
+namespace
+{
+glm::vec3 localInverseInertia(const OBB& body, float inverseMass)
+{
+    const glm::vec3 h = body.halfExtents * body.halfExtents;
+    return glm::vec3{7.5f * inverseMass}
+        / glm::max(glm::vec3{h.y + h.z, h.x + h.z, h.x + h.y}, glm::vec3{0.001f});
+}
+} // namespace
+
 bool contactOBB(const OBB& a, const OBB& b, glm::vec3& normal, float& depth)
 {
     depth = std::numeric_limits<float>::max();
@@ -46,15 +56,53 @@ void applyImpulseAt(const OBB& body, float mass, const glm::vec3& point, const g
 {
     if (mass <= 0.0f)
         return;
-    const glm::vec3 halfSq = body.halfExtents * body.halfExtents;
-    const glm::vec3 inertia = (mass / 7.5f) * glm::vec3{halfSq.y + halfSq.z, halfSq.x + halfSq.z, halfSq.x + halfSq.y};
-    worldVelocity += impulse / mass;
+    const float inverseMass = 1.0f / mass;
+    worldVelocity += impulse * inverseMass;
     localAngularVelocity += (glm::transpose(body.axes) * glm::cross(point - body.center, impulse))
-        / glm::max(inertia, glm::vec3{0.001f});
+        * localInverseInertia(body, inverseMass);
     const float speed = glm::length(worldVelocity);
     const float spin = glm::length(localAngularVelocity);
     if (speed > 38.0f) worldVelocity *= 38.0f / speed;
     if (spin > 26.0f) localAngularVelocity *= 26.0f / spin;
+}
+
+bool computeContactResponse(const OBB& first, const ContactMotion& firstMotion,
+    const OBB& second, const ContactMotion& secondMotion, float restitution, ContactResponse& response)
+{
+    const float inverseMassSum = firstMotion.inverseMass + secondMotion.inverseMass;
+    if (inverseMassSum <= 0.0f || !contactOBB(first, second, response.normal, response.depth))
+        return false;
+
+    const auto nearestPoint = [](const OBB& box, const glm::vec3& point) {
+        glm::vec3 result = box.center;
+        const glm::vec3 offset = point - box.center;
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            const float distance = glm::dot(offset, box.axes[axis]);
+            result += box.axes[axis] * std::clamp(distance, -box.halfExtents[axis], box.halfExtents[axis]);
+        }
+        return result;
+    };
+
+    response.point = (nearestPoint(first, second.center) + nearestPoint(second, first.center)) * 0.5f;
+    const glm::vec3 armA = response.point - first.center;
+    const glm::vec3 armB = response.point - second.center;
+    const glm::vec3 velocityA = firstMotion.velocity + glm::cross(firstMotion.worldAngularVelocity, armA);
+    const glm::vec3 velocityB = secondMotion.velocity + glm::cross(secondMotion.worldAngularVelocity, armB);
+    response.closingSpeed = std::max(0.0f, -glm::dot(velocityA - velocityB, response.normal));
+    response.applyTorque = response.closingSpeed >= 3.0f;
+    const float bounce = response.closingSpeed >= 1.5f ? restitution : 0.0f;
+
+    float inverseEffectiveMass = inverseMassSum;
+    if (response.applyTorque)
+    {
+        const glm::vec3 torqueA = glm::transpose(first.axes) * glm::cross(armA, response.normal);
+        const glm::vec3 torqueB = glm::transpose(second.axes) * glm::cross(armB, response.normal);
+        inverseEffectiveMass += glm::dot(torqueA, torqueA * localInverseInertia(first, firstMotion.inverseMass))
+            + glm::dot(torqueB, torqueB * localInverseInertia(second, secondMotion.inverseMass));
+    }
+    response.impulse = response.normal * ((1.0f + bounce) * response.closingSpeed / inverseEffectiveMass);
+    return true;
 }
 
 void resolveSolidContacts(OBB moving, glm::vec3& position, glm::vec3& velocity,

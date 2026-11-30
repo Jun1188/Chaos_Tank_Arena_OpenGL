@@ -43,6 +43,7 @@ struct TankSpec
     float roadWheelRadius{0.176f};
     float trackHalfSpacing{0.813f};
 
+    bool comicManeuvers{true};
     float moveSpeed{8.5f};
     float boostSpeedMultiplier{2.15f};
     float turnSpeedRad{10.0f};
@@ -94,6 +95,12 @@ public:
     void triggerExplosionJump(const glm::vec3& horizontalDirXZ, bool enhanced = false);
     void applyFireRecoil(const glm::vec3& fireForward);
     void applyHitImpulse(const glm::vec3& hitPoint, const glm::vec3& impulseDir);
+    void applyBlastVelocity(const glm::vec3& deltaVelocity);
+    void applyContactImpulse(const glm::vec3& point, const glm::vec3& impulse, bool applyTorque);
+    void separateContact(const glm::vec3& displacement, const RampSurface* ramp, float arenaHalfExtent);
+    glm::vec3 contactVelocity() const;
+    OBB contactHull() const;
+    Physics::ContactMotion contactMotion() const;
     void adjustManualAim(float turretTurnInput, float barrelPitchInput, float dt);
     void aimAt(const glm::vec3& worldTarget, bool syncPrev = false);
 
@@ -110,6 +117,7 @@ public:
     int maxHp() const { return spec_.maxHp; }
     bool alive() const { return hp_ > 0; }
     bool isAirborne() const { return curr_.airborne; }
+    bool isRollingFromContact() const { return groundRollActive_; }
     bool isInRecoilHop() const { return curr_.airborne && recoilHopActive_; }
     bool tookOffThisTick() const { return tookOffThisTick_; }
     float heightAboveGround(const RampSurface* ramp = nullptr) const;
@@ -139,6 +147,7 @@ private:
 
     TankPose evaluateFromState(const ControlState& state) const;
     glm::quat buildBodyRotation(float yaw, float pitch) const;
+    void beginAirborneImpact();
 
     EntityId id_{kInvalidEntityId};
     TankSpec spec_{};

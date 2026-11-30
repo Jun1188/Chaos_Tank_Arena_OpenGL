@@ -324,8 +324,8 @@ void GameHud::draw(const shared::RenderFrameSnapshot& frame, const shared::Prese
         if (frame.trickshot.timeScale < 0.98f)
         {
             pushText(
-                rightX + 94.0f,
-                rightY + 36.0f,
+                rightX + 124.0f,
+                rightY + 12.0f,
                 1.8f,
                 std::format("SLOW {:.2f}X", frame.trickshot.timeScale),
                 glm::vec4{0.32f, 0.96f, 1.0f, 0.95f});
@@ -415,7 +415,7 @@ void GameHud::draw(const shared::RenderFrameSnapshot& frame, const shared::Prese
         if (isTitle)
         {
             centerText("CHAOS TANK ARENA", 22.0f, 4.0f, accent);
-            centerText("DEFEAT BOTH ENEMY TANKS", 64.0f, 2.0f, caption);
+            centerText(std::format("DEFEAT ALL {} ENEMY TANKS", frame.totalEnemies), 64.0f, 2.0f, caption);
             centerText("WASD MOVE  /  MOUSE AIM", 97.0f, 1.9f, caption);
             centerText("LMB FIRE  /  HOLD RMB TO ZOOM", 118.0f, 1.9f, caption);
             centerText("SPACE JUMP  /  SHIFT+SPACE LONG JUMP", 139.0f, 1.9f, caption);

@@ -38,6 +38,7 @@ struct EnemyBrainContext
     glm::vec3 playerPos{0.0f};
     std::span<const TraceCollider> colliders{};
     std::span<const std::pair<EntityId, OBB>> activeDrums{};
+    EntityId playerId{kInvalidEntityId};
 };
 
 struct EnemyBrainCommand
@@ -81,7 +82,6 @@ struct PropBody
     void step(
         float dt,
         const RampSurface* ramp = nullptr,
-        std::span<const glm::vec3> tankPositions = {},
         float arenaHalfExtent = 23.0f,
         std::span<const OBB> solidObstacles = {});
 };
@@ -176,7 +176,7 @@ private:
     void primeDrum(Drum& drum);
     void updateDrums(float dt);
     void explodeDrum(Drum& drum);
-    void checkDrumContact(const TankEntity& tank, float dt);
+    void resolveArenaContacts();
 
     TankEntity player_{};
     std::vector<EnemyEntity> enemies_{};

@@ -168,6 +168,7 @@ TankSpec makeHoverEnemySpec()
     spec.barrelLocalOffset = {0.0f, 0.0f, -0.745f};
     spec.muzzleOffset = {0.0f, 0.0f, -1.50f};
     spec.roadWheelRadius = 0.0f;
+    spec.comicManeuvers = false;
     spec.moveSpeed = 6.2f;
     spec.turnSpeedRad = 7.8f;
     spec.fireCooldownSec = 1.65f;
@@ -328,6 +329,9 @@ void TankEntity::applyFireRecoil(const glm::vec3& fireForward)
 
     barrelReturnTime_ = 0.0f;
     curr_.barrelRecoil = kBarrelTravel;
+    if (!spec_.comicManeuvers)
+        return;
+
     landingStartHeight_ = landingAlignment_ = 0.0f;
     glm::vec3 recoilDir = -fireForward;
     const float len = glm::length(recoilDir);
@@ -385,11 +389,19 @@ void TankEntity::applyHitImpulse(const glm::vec3& hitPoint, const glm::vec3& imp
     dir = (len > 1e-4f) ? (dir / len) : glm::vec3{0.0f, 0.0f, -1.0f};
 
     const OBB body = evaluatePose().bodyOBB;
-    Physics::applyImpulseAt(body, 1.0f, hitPoint, dir * 21.0f, curr_.velocity, curr_.angularVel);
+    // A hit on the player's centerline still rocks the suspension.
+    const glm::vec3 leverPoint = hitPoint + body.axes[1] * (spec_.comicManeuvers ? 0.22f : 0.0f);
+    Physics::applyImpulseAt(body, 1.0f, leverPoint, dir * 21.0f, curr_.velocity, curr_.angularVel);
     curr_.velocity.y = std::min(kMaxAirRiseSpeed, curr_.velocity.y + 10.5f);
     const float spinSpeed = glm::length(curr_.angularVel);
     if (spinSpeed > 20.0f)
         curr_.angularVel *= 20.0f / spinSpeed;
+    beginAirborneImpact();
+}
+
+void TankEntity::beginAirborneImpact()
+{
+    recoilSlideVelXZ_ = glm::vec3{0.0f};
     landingStartHeight_ = landingAlignment_ = 0.0f;
     curr_.airborne = true;
     curr_.onRamp = false;
@@ -397,6 +409,82 @@ void TankEntity::applyHitImpulse(const glm::vec3& hitPoint, const glm::vec3& imp
     groundRollActive_ = false;
     recoilSettleActive_ = false;
     hullAlignActive_ = false;
+}
+
+void TankEntity::applyBlastVelocity(const glm::vec3& deltaVelocity)
+{
+    curr_.velocity = contactVelocity() + deltaVelocity;
+    const float speed = glm::length(curr_.velocity);
+    if (speed > 38.0f)
+        curr_.velocity *= 38.0f / speed;
+    curr_.velocity.y = std::min(kMaxAirRiseSpeed, curr_.velocity.y);
+    beginAirborneImpact();
+}
+
+glm::vec3 TankEntity::contactVelocity() const
+{
+    if (curr_.airborne)
+        return curr_.velocity;
+    return {curr_.velocity.x, 0.0f, curr_.velocity.z};
+}
+
+Physics::ContactMotion TankEntity::contactMotion() const
+{
+    return {contactVelocity(), curr_.bodyRot * curr_.angularVel, 1.0f};
+}
+
+OBB TankEntity::contactHull() const
+{
+    const glm::mat3 axes = glm::mat3_cast(curr_.bodyRot);
+    OBB hull{curr_.bodyPos + axes * spec_.bodyLocalOffset, axes, spec_.bodyHalfExtents};
+    // Extend the hover contact envelope down to the lane while keeping the shot hitbox on the model.
+    const float lowerExtension = std::max(0.0f, spec_.bodyLocalOffset.y - spec_.bodyHalfExtents.y - 0.18f);
+    hull.center -= hull.axes[1] * (0.5f * lowerExtension);
+    hull.halfExtents.y += 0.5f * lowerExtension;
+    return hull;
+}
+
+void TankEntity::separateContact(const glm::vec3& displacement, const RampSurface* ramp, float arenaHalfExtent)
+{
+    curr_.bodyPos += displacement;
+    curr_.bodyPos.x = std::clamp(curr_.bodyPos.x, -arenaHalfExtent, arenaHalfExtent);
+    curr_.bodyPos.z = std::clamp(curr_.bodyPos.z, -arenaHalfExtent, arenaHalfExtent);
+    const float surface = ramp ? ramp->heightAt(curr_.bodyPos.x, curr_.bodyPos.z) : 0.0f;
+    const float clearance = minBodyYAboveSurface(curr_.bodyRot, spec_);
+    curr_.bodyPos.y = std::max(curr_.bodyPos.y, surface + clearance - 0.035f);
+}
+
+void TankEntity::applyContactImpulse(const glm::vec3& point, const glm::vec3& impulse, bool applyTorque)
+{
+    const glm::vec3 before = contactVelocity();
+    const glm::vec3 angularBefore = curr_.angularVel;
+    curr_.velocity = before;
+    const OBB hull = contactHull();
+    const glm::vec3 torquePoint = applyTorque ? point : hull.center;
+    Physics::applyImpulseAt(hull, 1.0f, torquePoint, impulse, curr_.velocity, curr_.angularVel);
+    const bool startedSpin = glm::distance(curr_.angularVel, angularBefore) > 0.12f;
+    if (curr_.airborne)
+    {
+        if (startedSpin)
+            landingStartHeight_ = landingAlignment_ = 0.0f;
+        return;
+    }
+
+    const glm::vec3 delta = curr_.velocity - before;
+    if (delta.y > 1.5f)
+    {
+        beginAirborneImpact();
+        return;
+    }
+
+    curr_.velocity.y = 0.0f;
+    recoilSlideVelXZ_ += glm::vec3{delta.x, 0.0f, delta.z};
+    if (startedSpin)
+    {
+        groundRollActive_ = true;
+        recoilSettleActive_ = false;
+        hullAlignActive_ = false;
+    }
 }
 
 void TankEntity::applyDrive(
@@ -471,6 +559,9 @@ void TankEntity::applyDrive(
         const glm::vec3 forwardXZ{-std::sin(curr_.bodyYaw), 0.0f, -std::cos(curr_.bodyYaw)};
         recoilSlideVelXZ_ *= std::exp(-3.8f * dt);
         glm::vec3 groundVel = moveDirXZ * effectiveMoveSpeed + recoilSlideVelXZ_;
+        const float groundSpeed = glm::length(groundVel);
+        if (groundSpeed > 38.0f)
+            groundVel *= 38.0f / groundSpeed;
         glm::vec3 candidatePos{
             std::clamp(curr_.bodyPos.x + groundVel.x * dt, -arenaHalfExtent, arenaHalfExtent),
             curr_.bodyPos.y,
@@ -503,7 +594,7 @@ void TankEntity::applyDrive(
 
             curr_.bodyPos = glm::vec3{nextX, prevSurfaceY + 0.03f, nextZ};
             curr_.velocity = glm::vec3{horizVel.x, launchUp, horizVel.z};
-            curr_.angularVel = glm::vec3{0.8f, 0.0f, 0.0f};
+            curr_.angularVel = glm::vec3{spec_.comicManeuvers ? 0.8f : 0.0f, 0.0f, 0.0f};
             curr_.airborne = true;
             curr_.onRamp = false;
             recoilHopActive_ = false;

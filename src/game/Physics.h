@@ -44,6 +44,26 @@ namespace Physics
 {
 // Normal points from the obstacle toward the moving box.
 bool contactOBB(const OBB& moving, const OBB& obstacle, glm::vec3& normal, float& depth);
+struct ContactMotion
+{
+    glm::vec3 velocity{0.0f};
+    glm::vec3 worldAngularVelocity{0.0f};
+    float inverseMass{0.0f};
+};
+
+struct ContactResponse
+{
+    glm::vec3 normal{0.0f};
+    glm::vec3 point{0.0f};
+    glm::vec3 impulse{0.0f};
+    float depth{0.0f};
+    float closingSpeed{0.0f};
+    bool applyTorque{false};
+};
+
+// Normal and impulse point toward the first body. The second body receives the negated impulse.
+bool computeContactResponse(const OBB& first, const ContactMotion& firstMotion,
+    const OBB& second, const ContactMotion& secondMotion, float restitution, ContactResponse& response);
 void resolveSolidContacts(OBB moving, glm::vec3& position, glm::vec3& velocity,
     std::span<const OBB> obstacles, float restitution);
 void applyImpulseAt(const OBB& body, float mass, const glm::vec3& point, const glm::vec3& impulse,
