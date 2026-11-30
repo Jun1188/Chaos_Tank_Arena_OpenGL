@@ -82,8 +82,6 @@ public:
         bool lmbHeld,
         bool isAirborne,
         bool targetAlive,
-        const glm::vec3& mainCamPos,
-        const glm::vec3& mainCamLookAt,
         float mainCamFovDeg,
         const glm::vec3& playerPos,
         const glm::vec3& fallbackForward,

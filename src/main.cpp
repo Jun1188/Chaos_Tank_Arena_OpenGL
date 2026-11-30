@@ -1,5 +1,6 @@
 ﻿#include <algorithm>
 #include <cmath>
+#include <deque>
 #include <format>
 #include <limits>
 #include <print>
@@ -13,9 +14,9 @@
 #include <Application.inl>
 
 #include "game/ArenaScene.h"
+#include "game/CameraMotion.h"
 #include "game/GameHud.h"
 #include "game/TimeManager.h"
-#include "render/CameraController.h"
 #include "render/ParticleFx.h" // [render:particles]
 #include "render/DynamicLightPool.h" // [render:dynamiclight]
 #include "render/Skybox.h" // [render:skybox]
@@ -48,17 +49,23 @@ struct RuntimeState
     float smoothedAirHeight{0.0f};
     float smoothedMotionSpread{0.0f};
     float cameraArmLength{-1.0f};
-    float zoomArmLength{-1.0f};
+    glm::vec3 followVelocity{0.0f};
+    glm::vec3 followEye{0.0f};
+    glm::vec3 blendedAimEye{0.0f};
+    glm::vec3 blendedAimDirection{0.0f, 0.0f, -1.0f};
+    float cameraBlendPhase{};
+    float cameraBlendVelocity{};
+    float presentedFov{45.0f};
+    game::CameraShake cameraShake{};
+    std::deque<shared::CameraPathSample> cameraPath{};
+    float cameraPathTimer{};
     glm::vec3 mainCamPos{1.6f, 10.6f, 23.5f};
     glm::vec3 mainCamLookAt{0.0f, 0.9f, 6.2f};
     float mainCamFovDeg{45.0f};
-    render::CameraController cameraController{};
     render::ParticleFx particleFx{}; // [render:particles]
     render::DynamicLightPool dynamicLights{}; // [render:dynamiclight]
     float trailTimer{};
-    float cameraKick{};
     bool debugBurstHeld{};
-    bool prevZoomActive{false};
 
     std::string lastWindowTitle{};
 
@@ -103,30 +110,32 @@ void updateManualCamera(float rawDt)
     const glm::vec3 aim = manualAimDirection();
     const glm::vec3 forward = glm::normalize(glm::vec3{aim.x, 0.0f, aim.z});
     const glm::vec3 right = glm::cross(forward, glm::vec3{0.0f, 1.0f, 0.0f});
-    const bool highAirborne = ctx.airborne && ctx.heightAboveGround > 0.85f;
+    const bool recoilHop = runtime.scene.player().isInRecoilHop();
+    const bool highAirborne = ctx.airborne && !recoilHop && ctx.heightAboveGround > 0.85f;
     const float height = highAirborne ? ctx.heightAboveGround : 0.0f;
     const float blend = 1.0f - std::exp(-6.0f * rawDt);
-    const glm::vec3 anchor = ctx.playerPos - glm::vec3{0.0f, height * 0.38f, 0.0f};
-    if (rawDt > 0.0f)
+    const float hopSuppression = recoilHop ? ctx.heightAboveGround * 0.85f : 0.0f;
+    const glm::vec3 anchor = ctx.playerPos - glm::vec3{0.0f, height * 0.38f + hopSuppression, 0.0f};
+    game::stepFollowSpline(runtime.quarterAnchorPos, runtime.followVelocity, anchor, rawDt);
+    const glm::vec3 error = anchor - runtime.quarterAnchorPos;
+    const float distance = glm::length(error);
+    if (rawDt > 0.0f && distance > 2.7f)
     {
-        runtime.quarterAnchorPos = glm::mix(runtime.quarterAnchorPos, anchor, blend);
-        const glm::vec3 error = anchor - runtime.quarterAnchorPos;
-        const float distance = glm::length(error);
-        if (distance > 2.7f)
-            runtime.quarterAnchorPos += error * ((distance - 2.7f) / distance);
+        const glm::vec3 toward = error / distance;
+        runtime.quarterAnchorPos += toward * (distance - 2.7f);
+        runtime.followVelocity -= toward * std::min(0.0f, glm::dot(runtime.followVelocity, toward));
     }
     runtime.smoothedAirHeight = glm::mix(runtime.smoothedAirHeight, height, blend);
     runtime.smoothedMotionSpread = glm::mix(
         runtime.smoothedMotionSpread, std::clamp(ctx.planarSpeed * 0.08f, 0.0f, 1.4f), blend);
 
     const glm::vec3 pivot = runtime.quarterAnchorPos + forward * 2.0f + glm::vec3{0.0f, 1.55f, 0.0f};
-    runtime.mainCamPos = pivot - aim * (10.0f + runtime.smoothedAirHeight * 0.22f
+    runtime.followEye = pivot - aim * (10.0f + runtime.smoothedAirHeight * 0.22f
         + runtime.smoothedMotionSpread) + right * 0.9f;
-    runtime.mainCamPos.y = std::max(runtime.mainCamPos.y, 1.25f);
+    runtime.followEye.y = std::max(runtime.followEye.y, 1.25f);
     const glm::vec3 visualAnchor = ctx.playerPos + glm::vec3{0.0f, 2.05f, 0.0f};
     float probeArm = runtime.cameraArmLength;
-    float& arm = rawDt > 0.0f ? runtime.cameraArmLength : probeArm;
-    runtime.mainCamPos = runtime.scene.fitCamera(visualAnchor, runtime.mainCamPos, arm, rawDt);
+    runtime.mainCamPos = runtime.scene.fitCamera(visualAnchor, runtime.followEye, probeArm, 0.0f);
     runtime.mainCamLookAt = runtime.scene.constrainCameraLook(
         runtime.mainCamPos, runtime.mainCamPos + aim * 22.0f, visualAnchor);
 }
@@ -138,7 +147,7 @@ void updateFrameEffects(float rawDt)
     auto& particles = runtime.particleFx.System();
     const float scaledDt = rawDt * runtime.latestFrame.trickshot.timeScale;
     particles.Update(scaledDt);
-    runtime.cameraKick *= std::exp(-18.0f * rawDt);
+    runtime.cameraShake.advance(rawDt);
     for (const auto& event : runtime.scene.consumeEffects())
     {
         render::FxKind kind = render::FxKind::ImpactSpark;
@@ -148,14 +157,14 @@ void updateFrameEffects(float rawDt)
             kind = render::FxKind::MuzzleFlash;
             runtime.dynamicLights.SpawnMuzzleFlash(event.position);
             if (event.sourceId == runtime.scene.player().id())
-                runtime.cameraKick = 3.2f;
+                runtime.cameraShake.impulse(0.58f, 1.1f);
             break;
         case shared::FXKind::Takeoff:
-            runtime.cameraKick = std::max(runtime.cameraKick, event.scale);
+            runtime.cameraShake.impulse(0.24f * event.scale, 0.38f);
             [[fallthrough]];
         case shared::FXKind::HitTank:
             if (event.targetId == runtime.scene.player().id())
-                runtime.cameraKick = std::max(runtime.cameraKick, 2.0f);
+                runtime.cameraShake.impulse(0.64f, 0.85f);
             [[fallthrough]];
         case shared::FXKind::Explosion:
             kind = render::FxKind::Explosion;
@@ -164,7 +173,7 @@ void updateFrameEffects(float rawDt)
         case shared::FXKind::Landing:
             kind = render::FxKind::Dust;
             if (event.sourceId == runtime.scene.player().id())
-                runtime.cameraKick = std::max(runtime.cameraKick, 1.1f);
+                runtime.cameraShake.impulse(0.22f, 0.36f);
             break;
         case shared::FXKind::Impact: break;
         }
@@ -198,19 +207,97 @@ void resetArenaCamera(Camera& cam)
     const glm::vec3 facing = g_Runtime.scene.playerInterpolatedForwardXZ(1.0f);
     g_Runtime.aimYaw = std::atan2(-facing.x, -facing.z);
     g_Runtime.cameraArmLength = -1.0f;
-    g_Runtime.zoomArmLength = -1.0f;
+    g_Runtime.followVelocity = glm::vec3{0.0f};
+    g_Runtime.cameraBlendPhase = g_Runtime.cameraBlendVelocity = 0.0f;
+    g_Runtime.cameraShake = {};
+    g_Runtime.cameraPath.clear();
+    g_Runtime.cameraPathTimer = 0.0f;
     g_Runtime.aimPitch = -0.12f;
     g_Runtime.pendingZoomDelta = glm::vec2{0.0f};
     g_Runtime.waitForMouseSample = true;
     g_Runtime.smoothedAirHeight = 0.0f;
     g_Runtime.smoothedMotionSpread = 0.0f;
     g_Runtime.mainCamFovDeg = 45.0f;
-    g_Runtime.cameraController.Reset(g_Runtime.mainCamFovDeg);
-    g_Runtime.prevZoomActive = false;
+    g_Runtime.presentedFov = g_Runtime.mainCamFovDeg;
+    cam.RefWorldUp({0.0f, 1.0f, 0.0f});
     updateManualCamera(0.0f);
     cam.PlaceAt(g_Runtime.mainCamPos);
     cam.Zoom(g_Runtime.mainCamFovDeg);
     cam.FocusAt(g_Runtime.mainCamLookAt);
+}
+
+void presentArenaCamera(Camera& camera, float renderAlpha, float dt)
+{
+    auto& runtime = g_Runtime;
+    auto& frame = runtime.latestFrame;
+    const glm::vec3 playerAnchor = runtime.scene.playerInterpolatedPosition(renderAlpha)
+        + glm::vec3{0.0f, 2.05f, 0.0f};
+    const auto state = frame.trickshot.state;
+    const bool zoomRequested = state == game::TrickshotState::TransitionIn || state == game::TrickshotState::AimReady;
+    game::stepCameraSpring(runtime.cameraBlendPhase, runtime.cameraBlendVelocity,
+        zoomRequested ? 1.0f : 0.0f, 21.0f, dt);
+
+    constexpr game::CameraSpline<game::OrbitCameraPath> zoomSpline{game::easeCameraTime, game::orbitCameraPath};
+    const glm::vec3 followPivot = runtime.quarterAnchorPos + glm::vec3{0.0f, 2.05f, 0.0f};
+    constexpr game::CameraSpline<game::CubicCameraPath> pivotSpline{game::easeCameraTime, game::cubicCameraPath};
+    const glm::vec3 pivotGoal = glm::mix(followPivot, playerAnchor, 0.55f);
+    game::CameraPose pose{};
+    pose.pivot = pivotSpline.sample({followPivot, followPivot, pivotGoal, pivotGoal},
+        runtime.cameraBlendPhase).value;
+
+    const auto& request = frame.cameraRequest;
+    const auto zoom = zoomSpline.sample({pose.pivot, runtime.followEye, request.position}, runtime.cameraBlendPhase);
+    frame.zoomAlphaFade = zoom.weight;
+    const glm::vec3 safeEye = runtime.scene.fitCamera(playerAnchor, zoom.value, runtime.cameraArmLength, dt);
+    const glm::vec3 wideLook = runtime.scene.constrainCameraLook(
+        safeEye, safeEye + manualAimDirection() * 22.0f, playerAnchor);
+    const glm::vec3 tightLook = runtime.scene.constrainCameraLook(safeEye, request.lookAt, playerAnchor);
+    const glm::quat wideRotation = game::cameraOrientation(safeEye, wideLook);
+    const glm::quat tightRotation = game::cameraOrientation(safeEye, tightLook);
+    constexpr game::CameraSpline<game::OrientationCameraPath, glm::quat> gazeSpline{
+        game::linearCameraTime, game::orientationCameraPath};
+    const glm::quat baseRotation = gazeSpline.sample({wideRotation, tightRotation}, zoom.weight).value;
+    runtime.blendedAimEye = safeEye;
+    runtime.blendedAimDirection = baseRotation * glm::vec3{0.0f, 0.0f, -1.0f};
+
+    // Impulses are view-space offsets. They never feed the follow pivot or game aim.
+    const glm::vec2 shake = runtime.cameraShake.sample();
+    const glm::quat angularShake = glm::angleAxis(0.009f * shake.x, glm::vec3{0, 1, 0})
+        * glm::angleAxis(0.010f * shake.y, glm::vec3{1, 0, 0})
+        * glm::angleAxis(0.006f * shake.x, glm::vec3{0, 0, 1});
+    pose.rotation = glm::normalize(baseRotation * angularShake);
+    pose.position = safeEye;
+    if (glm::dot(shake, shake) > 1e-6f)
+    {
+        const glm::vec3 offset = baseRotation * glm::vec3{0.075f * shake.x, 0.09f * shake.y, 0.0f};
+        float shakeArm = -1.0f;
+        pose.position = runtime.scene.fitCamera(safeEye, safeEye + offset, shakeArm, 0.0f);
+    }
+
+    const float zoomFov = runtime.scene.trickshot().config().subFovDeg;
+    runtime.presentedFov = glm::mix(runtime.mainCamFovDeg, zoomFov, zoom.weight) + runtime.cameraShake.fovKick;
+    camera.PlaceAt(pose.position);
+    camera.RefWorldUp(pose.up());
+    camera.FocusAt(pose.position + pose.forward());
+    camera.Zoom(runtime.presentedFov);
+
+    if (frame.debugOverlay)
+    {
+        runtime.cameraPathTimer += dt;
+        if (runtime.cameraPath.empty() || runtime.cameraPathTimer >= 1.0f / 30.0f)
+        {
+            runtime.cameraPathTimer = 0.0f;
+            runtime.cameraPath.push_back({zoom.value, safeEye, pose.position, pose.pivot, pose.forward()});
+            if (runtime.cameraPath.size() > 72)
+                runtime.cameraPath.pop_front();
+        }
+        frame.cameraPath.assign(runtime.cameraPath.begin(), runtime.cameraPath.end());
+    }
+    else
+    {
+        runtime.cameraPath.clear();
+        runtime.cameraPathTimer = 0.0f;
+    }
 }
 
 std::string_view trickshotStateLabel(game::TrickshotState state)
@@ -361,8 +448,11 @@ void Application::Update()
     {
         game::TickCommand cmd = g_Runtime.input.peekCommand();
         cmd.centralAim = true;
-        cmd.aimRayOrigin = g_Runtime.mainCamPos;
-        cmd.aimDirection = glm::normalize(g_Runtime.mainCamLookAt - g_Runtime.mainCamPos);
+        const bool returningFromZoom = g_Runtime.cameraBlendPhase > 0.04f
+            && !g_Runtime.scene.trickshot().isZoomActive();
+        cmd.aimRayOrigin = returningFromZoom ? g_Runtime.blendedAimEye : g_Runtime.mainCamPos;
+        cmd.aimDirection = returningFromZoom ? g_Runtime.blendedAimDirection
+            : glm::normalize(g_Runtime.mainCamLookAt - g_Runtime.mainCamPos);
         cmd.zoomMouseDelta = g_Runtime.pendingZoomDelta;
         g_Runtime.pendingZoomDelta = glm::vec2{0.0f};
         const bool restarted = g_Runtime.scene.fixedUpdate(
@@ -375,7 +465,7 @@ void Application::Update()
         {
             g_Runtime.input.reset();
             g_Runtime.timeManager.reset();
-            g_Runtime.trailTimer = g_Runtime.cameraKick = 0.0f;
+            g_Runtime.trailTimer = 0.0f;
             g_Runtime.presentedView.valid = false;
             g_Runtime.dynamicLights.Clear(); // [render:dynamiclight]
             g_Runtime.particleFx.Reset();
@@ -405,8 +495,6 @@ void Application::Update()
         glm::vec2{0.0f},
         pending.rmbHeld || pending.rmbReleased,
         pending.lmbHeld || (pending.lmbReleased && g_Runtime.scene.trickshot().isLeftHoldZoom()),
-        g_Runtime.mainCamPos,
-        g_Runtime.mainCamLookAt,
         g_Runtime.mainCamFovDeg);
 
     g_Runtime.latestFrame = g_Runtime.scene.buildFrame(renderAlpha);
@@ -414,42 +502,8 @@ void Application::Update()
     updateFrameEffects(clampedRawDt);
     g_Runtime.scene.clearFrameHits();
 
-    // Start FOV blend on trickshot zoom enter/exit (uses rawDt, unaffected by slow-mo).
-    game::CameraRequest camReq = g_Runtime.latestFrame.cameraRequest;
-    const game::TrickshotState zoomState = g_Runtime.latestFrame.trickshot.state;
-    const bool zoomIn = (zoomState == game::TrickshotState::TransitionIn || zoomState == game::TrickshotState::AimReady);
-    if (zoomIn != g_Runtime.prevZoomActive)
-    {
-        const game::TrickshotConfig& tsConfig = g_Runtime.scene.trickshot().config();
-        const float durationSec = zoomIn ? tsConfig.transitionInDurationSec : tsConfig.transitionOutDurationSec;
-        g_Runtime.cameraController.ZoomFrom(g_Runtime.cameraController.CurrentFov());
-        g_Runtime.cameraController.ZoomTo(zoomIn ? camReq.fovDeg : g_Runtime.mainCamFovDeg);
-        g_Runtime.cameraController.ZoomSpeed(1.0f / std::max(durationSec, 1e-4f));
-        g_Runtime.prevZoomActive = zoomIn;
-    }
-    g_Runtime.cameraController.Update(camReq, clampedRawDt);
-    camReq.fovDeg += g_Runtime.cameraKick;
-
     if (!m_Cameras.empty())
-    {
-        if (camReq.active)
-        {
-            const glm::vec3 playerAnchor = g_Runtime.scene.playerInterpolatedPosition(renderAlpha)
-                + glm::vec3{0.0f, 2.05f, 0.0f};
-            const glm::vec3 eye = g_Runtime.scene.fitCamera(
-                playerAnchor, camReq.position, g_Runtime.zoomArmLength, clampedRawDt);
-            m_Cameras[0].PlaceAt(eye);
-            m_Cameras[0].Zoom(camReq.fovDeg);
-            m_Cameras[0].FocusAt(g_Runtime.scene.constrainCameraLook(eye, camReq.lookAt, playerAnchor));
-        }
-        else
-        {
-            g_Runtime.zoomArmLength = -1.0f;
-            m_Cameras[0].PlaceAt(g_Runtime.mainCamPos);
-            m_Cameras[0].Zoom(camReq.fovDeg);
-            m_Cameras[0].FocusAt(g_Runtime.mainCamLookAt);
-        }
-    }
+        presentArenaCamera(m_Cameras[0], renderAlpha, clampedRawDt);
 
     const auto& ts = g_Runtime.latestFrame.trickshot;
     const std::string_view outcomeLabel =
@@ -467,7 +521,7 @@ void Application::Update()
         ts.selectedTargetId == game::kInvalidEntityId ? std::string{"None"} : std::format("ID={}", ts.selectedTargetId),
         trickshotStateLabel(ts.state),
         ts.timeScale,
-        g_Runtime.cameraController.CurrentFov());
+        g_Runtime.presentedFov);
     if (nextTitle != g_Runtime.lastWindowTitle)
     {
         g_Runtime.lastWindowTitle = std::move(nextTitle);

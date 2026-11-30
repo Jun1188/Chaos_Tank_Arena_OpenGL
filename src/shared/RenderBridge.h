@@ -145,6 +145,15 @@ struct FXEvent
     std::uint32_t targetId{};
 };
 
+struct CameraPathSample
+{
+    glm::vec3 requested{};
+    glm::vec3 collisionSafe{};
+    glm::vec3 presented{};
+    glm::vec3 pivot{};
+    glm::vec3 forward{0.0f, 0.0f, -1.0f};
+};
+
 struct RenderFrameSnapshot
 {
     std::vector<ShellView> shells{};
@@ -176,6 +185,7 @@ struct RenderFrameSnapshot
     float chargeProgress{0.0f};
     glm::vec2 cursorPos{640.0f, 360.0f};
     CameraRequest cameraRequest{};
+    std::vector<CameraPathSample> cameraPath{};
     TrickshotHudState trickshot{};
 };
 } // namespace shared

@@ -403,6 +403,69 @@ void GameHud::draw(const shared::RenderFrameSnapshot& frame, const shared::Prese
         }
     }
 
+    if (frame.debugOverlay && frame.cameraPath.size() > 1 && frame.matchOutcome == shared::MatchOutcome::Playing)
+    {
+        const float width = std::min(300.0f, winW - 38.0f);
+        const float height = 156.0f;
+        if (width > 150.0f && winH > 350.0f)
+        {
+            const float left = winW - width - 18.0f;
+            const float top = winH - height - 18.0f;
+            const glm::vec4 rawColor{0.72f, 0.75f, 0.80f, 0.88f};
+            const glm::vec4 clearColor{1.0f, 0.70f, 0.31f, 0.94f};
+            const glm::vec4 finalColor{0.25f, 0.95f, 0.88f, 1.0f};
+            const glm::vec4 pivotColor{0.80f, 0.59f, 0.96f, 0.95f};
+            pushRect(left, top, width, height, {0.04f, 0.08f, 0.11f, 0.91f});
+            pushOutlineRect(left, top, width, height, 1.0f, {0.39f, 0.53f, 0.60f, 0.85f});
+            pushText(left + 10.0f, top + 10.0f, 1.45f, "PATH XZ", finalColor);
+            pushText(left + 82.0f, top + 10.0f, 1.2f, "BASE", rawColor);
+            pushText(left + 118.0f, top + 10.0f, 1.2f, "SAFE", clearColor);
+            pushText(left + 155.0f, top + 10.0f, 1.2f, "FINAL", finalColor);
+
+            const auto& samples = frame.cameraPath;
+            glm::vec3 low = samples.front().presented;
+            glm::vec3 high = low;
+            for (const auto& sample : samples)
+            {
+                for (const auto point : {sample.requested, sample.collisionSafe, sample.presented, sample.pivot})
+                {
+                    low = glm::min(low, point);
+                    high = glm::max(high, point);
+                }
+            }
+            const glm::vec3 span = glm::max(high - low, glm::vec3{0.6f});
+            const glm::vec3 center = (low + high) * 0.5f;
+            const float scale = std::min((width - 24.0f) / span.x, 72.0f / span.z);
+            const glm::vec2 chartCenter{left + width * 0.5f, top + 66.0f};
+            const auto xz = [&](const glm::vec3& pos) {
+                return chartCenter + glm::vec2{pos.x - center.x, pos.z - center.z} * scale;
+            };
+            const auto elevation = [&](std::size_t index, float y) {
+                return glm::vec2{left + 12.0f + (width - 24.0f) *
+                    static_cast<float>(index) / static_cast<float>(samples.size() - 1),
+                    top + 128.0f - ((y - center.y) / span.y) * 31.0f};
+            };
+            pushSegment({left + 10.0f, top + 105.0f}, {left + width - 10.0f, top + 105.0f}, 1.0f,
+                {0.39f, 0.53f, 0.60f, 0.65f});
+            for (std::size_t i = 1; i < samples.size(); ++i)
+            {
+                const auto& before = samples[i - 1];
+                const auto& after = samples[i];
+                pushSegment(xz(before.requested), xz(after.requested), 1.0f, rawColor);
+                pushSegment(xz(before.collisionSafe), xz(after.collisionSafe), 1.5f, clearColor);
+                pushSegment(xz(before.presented), xz(after.presented), 1.7f, finalColor);
+                pushSegment(elevation(i - 1, before.requested.y), elevation(i, after.requested.y), 1.0f, rawColor);
+                pushSegment(elevation(i - 1, before.collisionSafe.y), elevation(i, after.collisionSafe.y), 1.3f, clearColor);
+                pushSegment(elevation(i - 1, before.presented.y), elevation(i, after.presented.y), 1.4f, finalColor);
+            }
+            const auto& end = samples.back();
+            const glm::vec2 eye = xz(end.presented);
+            const glm::vec2 pivot = xz(end.pivot);
+            pushRect(pivot.x - 2.0f, pivot.y - 2.0f, 4.0f, 4.0f, pivotColor);
+            pushSegment(eye, eye + glm::vec2{end.forward.x, end.forward.z} * 13.0f, 2.0f, finalColor);
+        }
+    }
+
     if (frame.matchOutcome != shared::MatchOutcome::Playing)
     {
         const bool won = frame.matchOutcome == shared::MatchOutcome::Victory;

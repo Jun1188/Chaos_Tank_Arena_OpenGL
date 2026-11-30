@@ -116,8 +116,6 @@ public:
         const glm::vec2& rawMouseDelta,
         bool rmbHeld,
         bool lmbHeld,
-        const glm::vec3& mainCamPos,
-        const glm::vec3& mainCamLookAt,
         float mainCamFovDeg);
     void queueZoomPick(const PresentedView& view);
     bool fixedUpdate(float dt, const TickCommand& cmd, const PresentedView& view);

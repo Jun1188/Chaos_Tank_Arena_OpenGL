@@ -524,8 +524,6 @@ void ArenaScene::updateRealTime(
     const glm::vec2& rawMouseDelta,
     bool rmbHeld,
     bool lmbHeld,
-    const glm::vec3& mainCamPos,
-    const glm::vec3& mainCamLookAt,
     float mainCamFovDeg)
 {
     const float clampedDt = std::clamp(rawDt, 0.0f, 0.1f);
@@ -550,8 +548,6 @@ void ArenaScene::updateRealTime(
         allowCombatZoom && lmbHeld,
         allowCombatZoom && player_.isAirborne() && !player_.isInRecoilHop(),
         targetAlive,
-        mainCamPos,
-        mainCamLookAt,
         mainCamFovDeg,
         playerRenderPos,
         playerPose.muzzleForward,
@@ -635,10 +631,25 @@ glm::vec3 ArenaScene::fitCamera(
         });
     };
 
-    // An impact can put the chase pivot inside a box for a frame. Raise it to a clear height before sweeping.
+    // When an impulse puts the anchor inside geometry, lift to the closest clear height.
     glm::vec3 pivot = bound(anchor);
-    for (int rise = 0; rise < 64 && blocked(pivot); ++rise)
-        pivot.y += 0.5f;
+    for (std::size_t pass = 0; pass < blockers.size() && blocked(pivot); ++pass)
+    {
+        const glm::vec3 above = pivot + glm::vec3{0.0f, 32.0f, 0.0f};
+        float clearY = pivot.y;
+        for (const OBB& obstacle : blockers)
+        {
+            const glm::vec3 local = glm::abs(glm::transpose(obstacle.axes) * (pivot - obstacle.center));
+            if (local.x > obstacle.halfExtents.x || local.y > obstacle.halfExtents.y || local.z > obstacle.halfExtents.z)
+                continue;
+
+            float fraction{};
+            glm::vec3 normal{};
+            if (Physics::intersectSegmentOBB(above, pivot, obstacle, fraction, normal))
+                clearY = std::max(clearY, glm::mix(above.y, pivot.y, fraction) + 0.06f);
+        }
+        pivot.y = std::max(clearY, pivot.y + 0.06f);
+    }
 
     const glm::vec3 travel = bound(desired) - pivot;
     const float length = glm::length(travel);

@@ -188,8 +188,6 @@ void TrickshotController::update(
     bool lmbHeld,
     bool isAirborne,
     bool targetAlive,
-    const glm::vec3& mainCamPos,
-    const glm::vec3& mainCamLookAt,
     float mainCamFovDeg,
     const glm::vec3& playerPos,
     const glm::vec3& fallbackForward,
@@ -312,8 +310,11 @@ void TrickshotController::update(
     const float smoothT = t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);
     cameraRequest_.blendAlpha = smoothT;
     cameraRequest_.active = (transitionT_ > 0.0f);
-    cameraRequest_.position = glm::mix(mainCamPos, lastSubCamPos_, smoothT);
-    cameraRequest_.lookAt = glm::mix(mainCamLookAt, lastSubCamLookAt_, smoothT);
+    if (transitionT_ > 0.0f || subCamInitialized_)
+    {
+        cameraRequest_.position = lastSubCamPos_;
+        cameraRequest_.lookAt = lastSubCamLookAt_;
+    }
     cameraRequest_.fovDeg = isZoomActive() ? config_.subFovDeg : mainCamFovDeg;
 }
 
