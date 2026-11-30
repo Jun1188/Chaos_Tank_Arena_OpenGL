@@ -9,6 +9,7 @@
 #include <gl/glew.h>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
@@ -138,12 +139,31 @@ bool PreviewRenderer::init()
     return initialized_;
 }
 
+void PreviewRenderer::recordPlayerMotion(const game::PreviewFrame& frame, float dt)
+{
+    if (frame.matchOutcome != shared::MatchOutcome::Playing || !frame.playerHp)
+    {
+        clearPlayerMotion();
+        return;
+    }
+
+    const auto player = std::find_if(frame.tanks.begin(), frame.tanks.end(), [](const auto& tank) { return tank.isPlayer; });
+    if (player == frame.tanks.end())
+        return;
+    motionTime_ += dt;
+    if (!playerMotion_.empty() && motionTime_ - playerMotion_.back().time < 0.008f)
+        return;
+    playerMotion_.push_back({player->pose, motionTime_});
+    while (playerMotion_.size() > 20 || motionTime_ - playerMotion_.front().time > 0.16f)
+        playerMotion_.pop_front();
+}
+
 void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& view, const glm::mat4& projection)
 {
     if (!initialized_ || !shader_ || !cubeModel_)
         return;
 
-    const bool ghostPassActive = (frame.zoomAlphaFade > 0.01f);
+    const bool ghostPassActive = transparentShader_ && frame.hasZoomSubject && frame.zoomAlphaFade > 0.01f;
     const float ghostAlpha = glm::mix(1.0f, 0.14f, glm::clamp(frame.zoomAlphaFade, 0.0f, 1.0f));
     const bool tankGlbReady = (tankModel_ && tankModel_->ready());
     const bool hoverGlbReady = (hoverEnemyModel_ && hoverEnemyModel_->ready());
@@ -170,16 +190,41 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
         return nullptr;
     };
 
-    // Camera-to-target depth check: only objects closer than the target in view depth become translucent.
-    const glm::vec3 camPos = glm::vec3(glm::inverse(view)[3]);
-    const glm::vec3 camFwd = glm::normalize(glm::vec3{-view[0][2], -view[1][2], -view[2][2]});
-    const float targetDepth = glm::dot(frame.zoomTargetPos - camPos, camFwd);
-    const auto isBetweenCamAndTarget = [&](const glm::vec3& center, float radius)
+    const glm::vec3 camPos{glm::inverse(view)[3]};
+    const auto occludesTarget = [&](const shared::OBB& box)
     {
         if (!ghostPassActive)
             return false;
-        const float nearestDepth = glm::dot(center - camPos, camFwd) - radius;
-        return nearestDepth < (targetDepth - 0.35f);
+        float fraction{};
+        glm::vec3 normal{};
+        return game::Physics::intersectSegmentOBB(camPos, frame.zoomTargetPos, box, fraction, normal)
+            && fraction < 0.995f;
+    };
+    const auto boxOccludes = [&](const game::PreviewBoxItem& box)
+    {
+        if (box.wireframe || box.keepOpaqueInZoom || !ghostPassActive)
+            return false;
+        shared::OBB bounds{};
+        bounds.center = glm::vec3{box.worldMatrix[3]};
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            const glm::vec3 edge{box.worldMatrix[axis]};
+            const float length = glm::length(edge);
+            if (length < 1e-5f)
+                return false;
+            bounds.axes[axis] = edge / length;
+            bounds.halfExtents[axis] = length * 0.5f;
+        }
+        return occludesTarget(bounds);
+    };
+    const auto hullOccludes = [&](const game::PreviewTankItem& tank) {
+        return !tank.isZoomTarget && occludesTarget(tank.pose.bodyOBB);
+    };
+    const auto isReplacedByModel = [&](const game::PreviewBoxItem& box) {
+        const bool hasTankRig = tankGlbReady ||
+            (hoverGlbReady && box.fallbackTankKind == shared::TankModelKind::HoverEnemy);
+        return (box.tankFallback && hasTankRig)
+            || (box.modelKind == shared::BoxModelKind::ProjectileFallback && projectileGlbReady);
     };
 
     // Pass 1: Opaque geometry (barrel, zoom target, floor, projectiles, and anything behind target depth).
@@ -191,11 +236,8 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
         SandTankModel* rig = resolveRigModel(tank);
         if (!rig)
             continue;
-        const bool occludes = !tank.isZoomTarget && isBetweenCamAndTarget(tank.worldCenter, tank.boundingRadius);
-        if (!occludes)
-            rig->draw(tank.pose, tank.tint, view, projection, 1.0f, TankRenderFilter::All);
-        else if (tank.isPlayer)
-            rig->draw(tank.pose, tank.tint, view, projection, 1.0f, TankRenderFilter::BarrelOnly);
+        const auto filter = hullOccludes(tank) ? TankRenderFilter::UpperOnly : TankRenderFilter::All;
+        rig->draw(tank.pose, tank.tint, view, projection, 1.0f, filter, tank.redOverlayAlpha);
     }
 
     for (const game::PreviewBoxItem& box : frame.boxes)
@@ -205,7 +247,7 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
         SandTankModel* prop = resolvePropModel(box.modelKind);
         if (!prop)
             continue;
-        const bool occludes = !box.keepOpaqueInZoom && isBetweenCamAndTarget(box.worldCenter, box.boundingRadius);
+        const bool occludes = boxOccludes(box);
         if (!occludes)
             prop->drawStatic(box.worldMatrix, glm::vec3{1.0f}, view, projection, 1.0f);
     }
@@ -226,13 +268,9 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
     bool wireActive = false;
     for (const game::PreviewBoxItem& box : frame.boxes)
     {
-        if (box.tankFallback && (tankGlbReady || hoverGlbReady))
+        if (isReplacedByModel(box) || (!box.wireframe && resolvePropModel(box.modelKind)))
             continue;
-        if (!box.wireframe && resolvePropModel(box.modelKind) != nullptr)
-            continue;
-        if (box.modelKind == shared::BoxModelKind::ProjectileFallback && projectileGlbReady)
-            continue;
-        const bool occludes = !box.keepOpaqueInZoom && isBetweenCamAndTarget(box.worldCenter, box.boundingRadius);
+        const bool occludes = boxOccludes(box);
         if (occludes)
             continue;
 
@@ -262,81 +300,77 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
         wireActive = false;
     }
 
-    // Pass 2: Depth-filtered near-transparent alpha-blended pass for parts/props between camera & target.
-    if (ghostPassActive)
+    // Blend into the existing Bloom HDR scene. Depth rejects hidden samples and the HUD comes later.
+    if (tankGlbReady && playerMotion_.size() > 1 && frame.matchOutcome == shared::MatchOutcome::Playing)
     {
+        const auto& now = playerMotion_.back().pose;
+        const float lock = frame.hasZoomSubject ? frame.zoomAlphaFade : 0.0f;
+        const glm::vec3 motionTint = glm::mix(
+            glm::vec3{0.84f, 0.94f, 1.10f}, glm::vec3{1.35f, 0.28f, 0.23f}, lock);
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         glDepthMask(GL_FALSE);
+        for (const float age : {0.090f, 0.058f, 0.030f})
+        {
+            auto past = std::lower_bound(playerMotion_.begin(), playerMotion_.end(), motionTime_ - age,
+                [](const auto& sample, float time) { return sample.time < time; });
+            if (past == playerMotion_.end() || std::abs((motionTime_ - past->time) - age) > 0.021f)
+                continue;
+            const float shift = glm::distance(glm::vec3{past->pose.bodyWorld[3]}, glm::vec3{now.bodyWorld[3]});
+            const float turn = 1.0f - glm::dot(glm::vec3{past->pose.bodyWorld[2]}, glm::vec3{now.bodyWorld[2]});
+            const float roll = 1.0f - glm::dot(glm::vec3{past->pose.bodyWorld[1]}, glm::vec3{now.bodyWorld[1]});
+            const float strength = std::clamp((shift - 0.13f) * 0.68f + (turn + roll) * 2.6f, 0.0f, 1.0f);
+            if (strength > 0.03f)
+                tankModel_->draw(past->pose, motionTint, view, projection,
+                    (0.22f - age * 1.55f) * strength, TankRenderFilter::All, lock * 0.34f);
+        }
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+    }
 
+    // Pass 2: Only ray occluders blend, far to near, with depth testing and no depth writes.
+    if (ghostPassActive && transparentShader_)
+    {
+        struct Ghost { float depth; const game::PreviewTankItem* tank; const game::PreviewBoxItem* box; };
+        const auto depth = [&](const glm::vec3& position) { return -(view * glm::vec4{position, 1.0f}).z; };
+        std::vector<Ghost> ghosts;
         for (const game::PreviewTankItem& tank : frame.tanks)
-        {
-            SandTankModel* rig = resolveRigModel(tank);
-            if (!rig)
-                continue;
-            const bool occludes = !tank.isZoomTarget && isBetweenCamAndTarget(tank.worldCenter, tank.boundingRadius);
-            if (!occludes)
-                continue;
-            if (tank.isPlayer)
-                rig->draw(tank.pose, tank.tint, view, projection, ghostAlpha, TankRenderFilter::NonBarrelOnly);
-            else
-                rig->draw(tank.pose, tank.tint, view, projection, ghostAlpha, TankRenderFilter::All);
-        }
-
+            if (resolveRigModel(tank) && hullOccludes(tank))
+                ghosts.push_back({depth(tank.pose.bodyOBB.center), &tank, nullptr});
         for (const game::PreviewBoxItem& box : frame.boxes)
-        {
-            if (box.wireframe)
-                continue;
-            SandTankModel* prop = resolvePropModel(box.modelKind);
-            if (!prop)
-                continue;
-            const bool occludes = !box.keepOpaqueInZoom && isBetweenCamAndTarget(box.worldCenter, box.boundingRadius);
-            if (occludes)
-                prop->drawStatic(box.worldMatrix, glm::vec3{1.0f}, view, projection, ghostAlpha);
-        }
+            if (!isReplacedByModel(box) && boxOccludes(box))
+                ghosts.push_back({depth(box.worldCenter), nullptr, &box});
+        std::stable_sort(ghosts.begin(), ghosts.end(),
+            [](const Ghost& a, const Ghost& b) { return a.depth > b.depth; });
 
-        if (transparentShader_)
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE);
+        for (const Ghost& ghost : ghosts)
         {
-            transparentShader_->Bind();
-            transparentShader_->SetUniform("view", view);
-            transparentShader_->SetUniform("projection", projection);
-
-            for (const game::PreviewBoxItem& box : frame.boxes)
+            if (ghost.tank)
             {
-                if (box.tankFallback && (tankGlbReady || hoverGlbReady))
-                    continue;
-                if (!box.wireframe && resolvePropModel(box.modelKind) != nullptr)
-                    continue;
-                if (box.modelKind == shared::BoxModelKind::ProjectileFallback && projectileGlbReady)
-                    continue;
-                const bool occludes = !box.keepOpaqueInZoom && isBetweenCamAndTarget(box.worldCenter, box.boundingRadius);
-                if (!occludes)
-                    continue;
-
-                if (box.wireframe != wireActive)
-                {
-                    glPolygonMode(GL_FRONT_AND_BACK, box.wireframe ? GL_LINE : GL_FILL);
-                    wireActive = box.wireframe;
-                }
-
-                transparentShader_->SetUniform("model", box.worldMatrix);
-                transparentShader_->SetUniform("a_Color", glm::vec4{box.color, ghostAlpha});
-
+                const auto& tank = *ghost.tank;
+                resolveRigModel(tank)->draw(tank.pose, tank.tint, view, projection,
+                    ghostAlpha, TankRenderFilter::HullOnly, tank.redOverlayAlpha);
+            }
+            else if (auto* prop = resolvePropModel(ghost.box->modelKind))
+                prop->drawStatic(ghost.box->worldMatrix, glm::vec3{1.0f}, view, projection, ghostAlpha);
+            else
+            {
+                transparentShader_->Bind();
+                transparentShader_->SetUniform("view", view);
+                transparentShader_->SetUniform("projection", projection);
+                transparentShader_->SetUniform("model", ghost.box->worldMatrix);
+                transparentShader_->SetUniform("a_Color", glm::vec4{ghost.box->color, ghostAlpha});
                 for (Mesh& mesh : meshes)
                 {
                     mesh.Bind();
-                    glDrawElements(
-                        GL_TRIANGLES,
-                        static_cast<GLsizei>(mesh.m_Indices.size()),
-                        GL_UNSIGNED_INT,
-                        nullptr);
+                    glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(mesh.m_Indices.size()),
+                        GL_UNSIGNED_INT, nullptr);
                 }
             }
         }
-
-        if (wireActive)
-            glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
     }
@@ -403,7 +437,9 @@ void PreviewRenderer::drawShadowCasters(const game::PreviewFrame& frame, const g
     shader_->SetUniform("projection", lightProjection);
     for (const game::PreviewBoxItem& box : frame.boxes)
     {
-        if (box.wireframe || (box.tankFallback && (tankGlbReady || hoverGlbReady)))
+        const bool tankRigReady = tankGlbReady ||
+            (hoverGlbReady && box.fallbackTankKind == shared::TankModelKind::HoverEnemy);
+        if (box.wireframe || (box.tankFallback && tankRigReady))
             continue;
         if ((box.modelKind == shared::BoxModelKind::BarrelIntact && barrelIntactReady) ||
             (box.modelKind == shared::BoxModelKind::BarrelDamaged && barrelDamagedReady) ||

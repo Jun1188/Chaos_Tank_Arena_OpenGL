@@ -38,6 +38,13 @@ struct TrickshotConfig
     float aimSensitivityRadPerPx{0.0028f};
 };
 
+struct ZoomPick
+{
+    SegmentHit contact{};
+    glm::vec3 direction{0.0f, 0.0f, -1.0f};
+    glm::vec3 localHit{0.0f};
+};
+
 class TrickshotController
 {
 public:
@@ -46,13 +53,16 @@ public:
     void toggleMildAirborneSlow();
     bool mildAirborneSlowActive() const { return mildAirborneSlowActive_; }
 
-    EntityId selectTarget(
+    static ZoomPick pick(
         const glm::vec2& cursorPos,
         const PresentedView& view,
         std::span<const TraceCollider> displayedColliders,
         EntityId playerId);
 
-    void setSelectedTargetForTest(EntityId targetId) { selectedTargetId_ = targetId; }
+    void select(const ZoomPick& result);
+    glm::vec3 selectedAnchor(const shared::TankPose& pose) const;
+    bool pickBlockedByWall() const { return isRightMouseZoom() && selection_.contact.part == PartKind::Wall; }
+    void setSelectedTargetForTest(EntityId targetId) { selectedTargetId_ = targetId; selection_ = {}; }
 
     bool canEnter(
         bool isAirborne,
@@ -111,6 +121,7 @@ private:
     TrickshotState state_{TrickshotState::Idle};
     ZoomTriggerSource zoomSource_{ZoomTriggerSource::None};
     EntityId selectedTargetId_{kInvalidEntityId};
+    ZoomPick selection_{};
     bool mildAirborneSlowActive_{false};
     bool usedThisAirborne_{false};
     bool showClickIcon_{false};

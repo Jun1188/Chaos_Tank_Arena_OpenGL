@@ -6,6 +6,7 @@
 #include "game/TrickshotController.h"
 
 #include <cstddef>
+#include <optional>
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -59,6 +60,7 @@ struct EnemyEntity
     float memoryRemainingSec{0.0f};
     float recoveryHoldSec{0.0f};
     float strafePhase{0.0f};
+    float hitFlashRemaining{0.0f};
     bool hasLastKnownPlayerPos{false};
     EnemyAiMode lastMode{EnemyAiMode::Patrol};
 
@@ -82,7 +84,7 @@ struct PropBody
     void step(
         float dt,
         const RampSurface* ramp = nullptr,
-        float arenaHalfExtent = 23.0f,
+        glm::vec2 arenaHalfExtents = glm::vec2{23.0f},
         std::span<const OBB> solidObstacles = {});
 };
 
@@ -117,6 +119,7 @@ public:
         const glm::vec3& mainCamPos,
         const glm::vec3& mainCamLookAt,
         float mainCamFovDeg);
+    void queueZoomPick(const PresentedView& view);
     bool fixedUpdate(float dt, const TickCommand& cmd, const PresentedView& view);
     void adjustZoomAim(const glm::vec2& mouseDelta) { trickshot_.adjustZoomAim(mouseDelta); }
     PreviewFrame buildFrame(float alpha);
@@ -133,7 +136,9 @@ public:
     std::uint32_t totalTargetHits() const { return totalTargetHits_; }
     shared::MatchOutcome matchOutcome() const { return matchOutcome_; }
     bool debugOverlay() const { return debugOverlay_; }
-    glm::vec3 clipCameraToWalls(const glm::vec3& anchor, const glm::vec3& desired) const;
+    glm::vec2 mapHalfExtents() const { return {floorBox_.halfExtents.x, floorBox_.halfExtents.z}; }
+    glm::vec3 fitCamera(const glm::vec3& anchor, const glm::vec3& desired, float& armLength, float dt) const;
+    glm::vec3 constrainCameraLook(const glm::vec3& eye, const glm::vec3& target, const glm::vec3& fallback) const;
 
     std::vector<shared::FXEvent> consumeEffects();
     void clearFrameHits() { frameHits_.clear(); }
@@ -154,13 +159,16 @@ private:
     glm::vec3 traceAimRay(
         const glm::vec3& origin, const glm::vec3& direction, EntityId* outHoveredEnemyId = nullptr) const;
     void firePlayerCannon(bool ignoreCooldown);
-    void queueShot(const TankEntity& tank, Projectile projectile, float effectScale);
+    SegmentHit traceWallAcrossBreech(const TankPose& pose) const;
+    void queueShot(const TankEntity& tank, Projectile& projectile, float effectScale);
     void stepProjectiles(float dt);
 
     OBB floorBox_{};
-    RampSurface ramp_{};
-    OBB rampDeckBox_{};
-    OBB rampSupportBox_{};
+    struct RampGeometry { RampSurface surface; OBB deck; OBB support; };
+    std::vector<RampGeometry> ramps_{};
+    const RampSurface* rampNear(const glm::vec3& position) const;
+    float surfaceHeight(const glm::vec3& position) const;
+    glm::vec2 driveBounds() const { return mapHalfExtents() - glm::vec2{1.65f}; }
     PropBody barricade_{};
     std::vector<OBB> walls_{};
     enum class DrumPhase { Intact, Primed, Blast, Debris };
@@ -185,6 +193,7 @@ private:
     std::vector<HitRecord> frameHits_{};
     std::vector<TraceCollider> displayedColliders_{};
     TrickshotController trickshot_{};
+    std::optional<ZoomPick> queuedZoomPick_{};
 
     struct ExplosionBurst
     {

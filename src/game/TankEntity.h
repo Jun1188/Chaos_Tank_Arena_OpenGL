@@ -89,7 +89,7 @@ public:
         float dt,
         const RampSurface* ramp = nullptr,
         std::span<const OBB> solidObstacles = {},
-        float arenaHalfExtent = 23.0f,
+        glm::vec2 arenaHalfExtents = glm::vec2{23.0f},
         const glm::vec3* playerForwardXZ = nullptr);
     void resetHullToAim(const glm::vec3& aimForwardXZ);
     void triggerExplosionJump(const glm::vec3& horizontalDirXZ, bool enhanced = false);
@@ -97,7 +97,7 @@ public:
     void applyHitImpulse(const glm::vec3& hitPoint, const glm::vec3& impulseDir);
     void applyBlastVelocity(const glm::vec3& deltaVelocity);
     void applyContactImpulse(const glm::vec3& point, const glm::vec3& impulse, bool applyTorque);
-    void separateContact(const glm::vec3& displacement, const RampSurface* ramp, float arenaHalfExtent);
+    void separateContact(const glm::vec3& displacement, const RampSurface* ramp, const glm::vec2& arenaHalfExtents);
     glm::vec3 contactVelocity() const;
     OBB contactHull() const;
     Physics::ContactMotion contactMotion() const;

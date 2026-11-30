@@ -97,6 +97,7 @@ struct PreviewBoxItem
     glm::vec3 worldCenter{0.0f};
     float boundingRadius{0.5f};
     BoxModelKind modelKind{BoxModelKind::Box};
+    TankModelKind fallbackTankKind{TankModelKind::SandTank};
 };
 
 struct PreviewLineItem
@@ -115,6 +116,7 @@ struct PreviewTankItem
     glm::vec3 worldCenter{0.0f};
     float boundingRadius{1.8f};
     TankModelKind modelKind{TankModelKind::SandTank};
+    float redOverlayAlpha{};
 };
 
 struct ShellView
@@ -163,6 +165,9 @@ struct RenderFrameSnapshot
     std::size_t activeProjectiles{0};
     bool debugOverlay{true};
     float zoomAlphaFade{0.0f};
+    bool hasZoomSubject{};
+    bool aimBlockedByWall{};
+    bool pickBlockedByWall{};
     glm::vec3 zoomTargetPos{0.0f, 1.0f, -10.0f};
     glm::vec3 impactPoint{};
     bool canHitEnemy{};

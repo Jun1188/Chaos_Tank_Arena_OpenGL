@@ -335,16 +335,28 @@ void GameHud::draw(const shared::RenderFrameSnapshot& frame, const shared::Prese
         if (frame.matchOutcome == shared::MatchOutcome::Playing)
         {
             const glm::vec2 reticlePos{winW * 0.5f, winH * 0.5f};
-            const glm::vec4 aimAccent = frame.canHitEnemy
-                ? glm::vec4{1.0f, 0.38f, 0.10f, 0.96f}
-                : glm::vec4{0.24f, 0.92f, 1.0f, 0.90f};
+            const bool blocked = frame.aimBlockedByWall || frame.pickBlockedByWall;
+            const float lock = frame.hasZoomSubject ? frame.zoomAlphaFade : 0.0f;
+            const glm::vec4 neutral{0.24f, 0.92f, 1.0f, 0.90f};
+            const glm::vec4 locked{1.0f, 0.29f, 0.25f, 0.96f};
+            const glm::vec4 aimAccent = blocked ? glm::vec4{1.0f, 0.65f, 0.18f, 0.97f}
+                : glm::mix(neutral, locked, std::max(lock, frame.canHitEnemy ? 0.52f : 0.0f));
 
             const float gap = zoomActive ? 8.0f : 6.0f;
             const float arm = zoomActive ? 16.0f : 11.0f;
-            pushSegment(reticlePos + glm::vec2{-gap - arm, 0.0f}, reticlePos + glm::vec2{-gap, 0.0f}, 2.0f, aimAccent);
-            pushSegment(reticlePos + glm::vec2{gap, 0.0f}, reticlePos + glm::vec2{gap + arm, 0.0f}, 2.0f, aimAccent);
-            pushSegment(reticlePos + glm::vec2{0.0f, -gap - arm}, reticlePos + glm::vec2{0.0f, -gap}, 2.0f, aimAccent);
-            pushSegment(reticlePos + glm::vec2{0.0f, gap}, reticlePos + glm::vec2{0.0f, gap + arm}, 2.0f, aimAccent);
+            const auto drawReticle = [&](float inset, float length, float width, const glm::vec4& color) {
+                for (const glm::vec2 axis : {glm::vec2{1,0}, glm::vec2{-1,0}, glm::vec2{0,1}, glm::vec2{0,-1}})
+                    pushSegment(reticlePos + axis * inset, reticlePos + axis * (inset + length), width, color);
+            };
+
+            const float trail = !blocked ? 4.0f * lock * (1.0f - lock) : 0.0f;
+            if (trail > 0.02f)
+            {
+                for (const float sample : {3.0f, 2.0f, 1.0f})
+                    drawReticle(gap + sample * 3.5f * (1.0f - lock), arm, 2.0f + sample,
+                        {locked.r, locked.g, locked.b, 0.17f * trail / sample});
+            }
+            drawReticle(gap, arm, 2.0f, aimAccent);
 
             if (chargeRatio > 0.02f)
             {

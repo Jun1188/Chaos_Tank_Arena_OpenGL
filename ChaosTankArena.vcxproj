@@ -28,6 +28,7 @@
     <ArenaFrameworkDir>$(ProjectDir)framework\local\ComputerGraphics\ComputerGraphics\</ArenaFrameworkDir>
     <OutDir>$(ProjectDir)build\$(Platform)\$(Configuration)\</OutDir>
     <IntDir>$(OutDir)obj\</IntDir>
+    <CustomBuildBeforeTargets>ClCompile</CustomBuildBeforeTargets>
     <LocalDebuggerWorkingDirectory>$(ProjectDir)</LocalDebuggerWorkingDirectory>
     <AssimpLibrary>assimp-vc145-mt</AssimpLibrary>
     <AssimpLibrary Condition="'$(Configuration)'=='Debug'">assimp-vc145-mtd</AssimpLibrary>
@@ -37,7 +38,7 @@
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <ConformanceMode>true</ConformanceMode>
       <WarningLevel>Level3</WarningLevel>
-      <AdditionalIncludeDirectories>$(ProjectDir)src;$(ArenaFrameworkDir)include;$(ArenaFrameworkDir)include\vendor;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(IntDir);$(ProjectDir)src;$(ArenaFrameworkDir)include;$(ArenaFrameworkDir)include\vendor;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -60,6 +61,12 @@
     <ClCompile Include="$(ArenaFrameworkDir)src\Shader.cpp" />
     <ClCompile Include="$(ArenaFrameworkDir)src\Timeline.cpp" />
     <ClCompile Include="$(ArenaFrameworkDir)src\Transform.cpp" />
+    <CustomBuild Include="assets\maps\arena.json">
+      <Command>powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(ProjectDir)tools\Generate-ArenaMap.ps1" -InputMap "%(FullPath)" -OutputHeader "$(IntDir)ArenaMap.generated.h"</Command>
+      <Message>Compiling arena map data</Message>
+      <AdditionalInputs>$(ProjectDir)tools\Generate-ArenaMap.ps1;%(AdditionalInputs)</AdditionalInputs>
+      <Outputs>$(IntDir)ArenaMap.generated.h</Outputs>
+    </CustomBuild>
     <FrameworkDll Include="$(ArenaFrameworkDir)glew32.dll;$(ArenaFrameworkDir)$(AssimpLibrary).dll" />
   </ItemGroup>
   <ItemGroup>

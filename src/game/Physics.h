@@ -19,6 +19,7 @@ enum class PartKind : std::uint8_t
     Body,
     Turret,
     Barrel,
+    Wall,
 };
 
 using shared::OBB;

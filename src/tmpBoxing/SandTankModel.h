@@ -16,6 +16,8 @@ enum class TankRenderFilter : std::uint8_t
     All = 0,
     BarrelOnly,
     NonBarrelOnly,
+    UpperOnly,
+    HullOnly,
 };
 
 // Rigid GLB preview adapter. GPU resources stay outside the game module.
@@ -36,7 +38,7 @@ public:
     bool ready() const { return program_ != 0 && !nodes_.empty(); }
     void draw(const game::TankPose& pose, const glm::vec3& tint,
         const glm::mat4& view, const glm::mat4& projection,
-        float alpha = 1.0f, TankRenderFilter filter = TankRenderFilter::All);
+        float alpha = 1.0f, TankRenderFilter filter = TankRenderFilter::All, float redOverlayAlpha = 0.0f);
     void drawStatic(const glm::mat4& worldMatrix, const glm::vec3& tint,
         const glm::mat4& view, const glm::mat4& projection,
         float alpha = 1.0f);
@@ -61,6 +63,7 @@ private:
         int parent{-1};
         glm::mat4 local{1.0f};
         std::string name{};
+        bool upperAssembly{};
         std::vector<Part> parts{};
     };
 

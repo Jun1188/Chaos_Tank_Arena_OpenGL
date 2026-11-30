@@ -213,7 +213,10 @@ SegmentHit traceSegment(
         if (!intersectSegmentOBB(start, end, collider.box, fraction, normal))
             continue;
 
-        if (fraction < best.fraction)
+        const bool nearTie = best.hit && std::abs(fraction - best.fraction) <= 1e-5f;
+        if (nearTie && best.part == PartKind::Wall && collider.part != PartKind::Wall)
+            continue;
+        if (fraction < best.fraction || (nearTie && collider.part == PartKind::Wall))
         {
             best.hit = true;
             best.fraction = fraction;

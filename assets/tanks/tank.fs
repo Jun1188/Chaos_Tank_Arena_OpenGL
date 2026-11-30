@@ -2,6 +2,7 @@
 
 uniform vec3 objectColor;
 uniform float objectAlpha;
+uniform float redOverlayAlpha;
 uniform sampler2D u_BaseMap;
 uniform int u_HasBaseMap;
 in vec3 WorldNormal;
@@ -90,5 +91,7 @@ void main()
     diffuse *= 1.0 - ComputeShadow(LightSpacePos, WorldNormal); // [render:shadow]
     vec3 linearColor = albedo * (0.42 + 0.58 * diffuse);
     linearColor += AccumulateDynamicLights(WorldPos, normalize(WorldNormal), albedo); // [render:dynamiclight]
-    FragColor = vec4(pow(max(linearColor, vec3(0.0)), vec3(1.0 / 2.2)), objectAlpha);
+    vec3 shaded = pow(max(linearColor, vec3(0.0)), vec3(1.0 / 2.2));
+    shaded = mix(shaded, vec3(1.0, 0.12, 0.10), clamp(redOverlayAlpha, 0.0, 1.0));
+    FragColor = vec4(shaded, objectAlpha);
 }

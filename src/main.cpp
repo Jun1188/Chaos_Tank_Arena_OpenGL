@@ -47,6 +47,8 @@ struct RuntimeState
     bool mouseCaptured{false};
     float smoothedAirHeight{0.0f};
     float smoothedMotionSpread{0.0f};
+    float cameraArmLength{-1.0f};
+    float zoomArmLength{-1.0f};
     glm::vec3 mainCamPos{1.6f, 10.6f, 23.5f};
     glm::vec3 mainCamLookAt{0.0f, 0.9f, 6.2f};
     float mainCamFovDeg{45.0f};
@@ -103,9 +105,16 @@ void updateManualCamera(float rawDt)
     const glm::vec3 right = glm::cross(forward, glm::vec3{0.0f, 1.0f, 0.0f});
     const bool highAirborne = ctx.airborne && ctx.heightAboveGround > 0.85f;
     const float height = highAirborne ? ctx.heightAboveGround : 0.0f;
-    const float blend = 1.0f - std::exp(-8.0f * rawDt);
-    const glm::vec3 anchor = ctx.playerPos - glm::vec3{0.0f, height * 0.30f, 0.0f};
-    runtime.quarterAnchorPos = glm::mix(runtime.quarterAnchorPos, anchor, blend);
+    const float blend = 1.0f - std::exp(-6.0f * rawDt);
+    const glm::vec3 anchor = ctx.playerPos - glm::vec3{0.0f, height * 0.38f, 0.0f};
+    if (rawDt > 0.0f)
+    {
+        runtime.quarterAnchorPos = glm::mix(runtime.quarterAnchorPos, anchor, blend);
+        const glm::vec3 error = anchor - runtime.quarterAnchorPos;
+        const float distance = glm::length(error);
+        if (distance > 2.7f)
+            runtime.quarterAnchorPos += error * ((distance - 2.7f) / distance);
+    }
     runtime.smoothedAirHeight = glm::mix(runtime.smoothedAirHeight, height, blend);
     runtime.smoothedMotionSpread = glm::mix(
         runtime.smoothedMotionSpread, std::clamp(ctx.planarSpeed * 0.08f, 0.0f, 1.4f), blend);
@@ -114,9 +123,12 @@ void updateManualCamera(float rawDt)
     runtime.mainCamPos = pivot - aim * (10.0f + runtime.smoothedAirHeight * 0.22f
         + runtime.smoothedMotionSpread) + right * 0.9f;
     runtime.mainCamPos.y = std::max(runtime.mainCamPos.y, 1.25f);
-    runtime.mainCamPos = runtime.scene.clipCameraToWalls(
-        ctx.playerPos + glm::vec3{0.0f, 1.65f, 0.0f}, runtime.mainCamPos);
-    runtime.mainCamLookAt = runtime.mainCamPos + aim * 22.0f;
+    const glm::vec3 visualAnchor = ctx.playerPos + glm::vec3{0.0f, 2.05f, 0.0f};
+    float probeArm = runtime.cameraArmLength;
+    float& arm = rawDt > 0.0f ? runtime.cameraArmLength : probeArm;
+    runtime.mainCamPos = runtime.scene.fitCamera(visualAnchor, runtime.mainCamPos, arm, rawDt);
+    runtime.mainCamLookAt = runtime.scene.constrainCameraLook(
+        runtime.mainCamPos, runtime.mainCamPos + aim * 22.0f, visualAnchor);
 }
 
 // Fixed ticks own burst creation. Drawing another camera only reads the resulting pools.
@@ -183,7 +195,10 @@ void resetArenaCamera(Camera& cam)
 {
     const game::AimCameraContext ctx = g_Runtime.scene.cameraAimContext(0.0f);
     g_Runtime.quarterAnchorPos = ctx.playerPos;
-    g_Runtime.aimYaw = 0.0f;
+    const glm::vec3 facing = g_Runtime.scene.playerInterpolatedForwardXZ(1.0f);
+    g_Runtime.aimYaw = std::atan2(-facing.x, -facing.z);
+    g_Runtime.cameraArmLength = -1.0f;
+    g_Runtime.zoomArmLength = -1.0f;
     g_Runtime.aimPitch = -0.12f;
     g_Runtime.pendingZoomDelta = glm::vec2{0.0f};
     g_Runtime.waitForMouseSample = true;
@@ -253,7 +268,7 @@ void Application::OnInit()
     g_Runtime.hud.init();
     g_Runtime.particleFx.Init(); // [render:particles]
     render::MainLightShadow().Init(2048); // [render:shadow] 2048 depth map covering the whole arena.
-    render::MainLightShadow().SetCoverage(glm::vec3{0.0f, 1.5f, 0.0f}, 54.0f);
+
     g_Runtime.dynamicLights.Init(); // [render:dynamiclight]
     g_Runtime.skybox.init(); // [render:skybox]
     g_Runtime.texturedDemo.Init(); // [render:textured]
@@ -261,6 +276,8 @@ void Application::OnInit()
     g_Runtime.input.reset();
     g_Runtime.timeManager.reset();
     g_Runtime.scene.reset(shared::MatchOutcome::Title);
+    const glm::vec2 mapExtent = g_Runtime.scene.mapHalfExtents();
+    render::MainLightShadow().SetCoverage({0.0f, 1.5f, 0.0f}, std::max(mapExtent.x, mapExtent.y) + 6.0f);
     resetArenaCamera(m_Cameras[0]);
     g_Runtime.latestFrame = g_Runtime.scene.buildFrame(0.0f);
 
@@ -304,7 +321,11 @@ void Application::OnKeyEvent(int key, int action, int mods)
 void Application::OnMouseButtonEvent(int button, int action, int /*mods*/)
 {
     if (g_Runtime.mouseCaptured)
+    {
+        if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS)
+            g_Runtime.scene.queueZoomPick(g_Runtime.presentedView);
         g_Runtime.input.onMouseButton(button, action);
+    }
 }
 
 void Application::OnCursorMoveEvent(float xPos, float yPos)
@@ -341,7 +362,7 @@ void Application::Update()
         game::TickCommand cmd = g_Runtime.input.peekCommand();
         cmd.centralAim = true;
         cmd.aimRayOrigin = g_Runtime.mainCamPos;
-        cmd.aimDirection = manualAimDirection();
+        cmd.aimDirection = glm::normalize(g_Runtime.mainCamLookAt - g_Runtime.mainCamPos);
         cmd.zoomMouseDelta = g_Runtime.pendingZoomDelta;
         g_Runtime.pendingZoomDelta = glm::vec2{0.0f};
         const bool restarted = g_Runtime.scene.fixedUpdate(
@@ -357,7 +378,8 @@ void Application::Update()
             g_Runtime.trailTimer = g_Runtime.cameraKick = 0.0f;
             g_Runtime.presentedView.valid = false;
             g_Runtime.dynamicLights.Clear(); // [render:dynamiclight]
-            g_Runtime.particleFx.Reset(); // [render:particles]
+            g_Runtime.particleFx.Reset();
+            g_Runtime.previewRenderer.clearPlayerMotion(); // [render:particles]
             if (!m_Cameras.empty())
                 resetArenaCamera(m_Cameras[0]);
             break;
@@ -388,6 +410,7 @@ void Application::Update()
         g_Runtime.mainCamFovDeg);
 
     g_Runtime.latestFrame = g_Runtime.scene.buildFrame(renderAlpha);
+    g_Runtime.previewRenderer.recordPlayerMotion(g_Runtime.latestFrame, clampedRawDt);
     updateFrameEffects(clampedRawDt);
     g_Runtime.scene.clearFrameHits();
 
@@ -412,13 +435,16 @@ void Application::Update()
         if (camReq.active)
         {
             const glm::vec3 playerAnchor = g_Runtime.scene.playerInterpolatedPosition(renderAlpha)
-                + glm::vec3{0.0f, 1.65f, 0.0f};
-            m_Cameras[0].PlaceAt(g_Runtime.scene.clipCameraToWalls(playerAnchor, camReq.position));
+                + glm::vec3{0.0f, 2.05f, 0.0f};
+            const glm::vec3 eye = g_Runtime.scene.fitCamera(
+                playerAnchor, camReq.position, g_Runtime.zoomArmLength, clampedRawDt);
+            m_Cameras[0].PlaceAt(eye);
             m_Cameras[0].Zoom(camReq.fovDeg);
-            m_Cameras[0].FocusAt(camReq.lookAt);
+            m_Cameras[0].FocusAt(g_Runtime.scene.constrainCameraLook(eye, camReq.lookAt, playerAnchor));
         }
         else
         {
+            g_Runtime.zoomArmLength = -1.0f;
             m_Cameras[0].PlaceAt(g_Runtime.mainCamPos);
             m_Cameras[0].Zoom(camReq.fovDeg);
             m_Cameras[0].FocusAt(g_Runtime.mainCamLookAt);

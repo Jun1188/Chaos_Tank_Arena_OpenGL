@@ -1,0 +1,406 @@
+﻿<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chaos Tank Arena · 맵 에디터</title>
+<style>
+:root{color-scheme:dark;--base:#101820;--surface:#15212b;--raised:#1c2b37;--line:#334653;--soft:#9aafba;--text:#edf4f5;--cyan:#7ee0d3;--amber:#f2bb72;--red:#ed8580}
+*{box-sizing:border-box}body{margin:0;background:var(--base);color:var(--text);font:14px "Instrument Sans","Malgun Gothic",sans-serif}
+header{display:flex;justify-content:space-between;gap:1rem;align-items:center;border-bottom:1px solid var(--line);padding:1.05rem 1.5rem;background:#111c25}h1,h2,p{margin:0}h1{font:700 clamp(1.35rem,3vw,2rem) "Barlow Condensed","Malgun Gothic",sans-serif;letter-spacing:.02em}h2{font-size:1rem}p,.help{color:var(--soft);line-height:1.55}.tools,.modes,.legend,.actions{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap}
+button,input{font:inherit}button{border:1px solid var(--line);background:var(--raised);color:var(--text);padding:.55rem .75rem;border-radius:4px;cursor:pointer}button:hover:not(:disabled){border-color:var(--cyan)}button:focus-visible,input:focus-visible,canvas:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+button[aria-pressed=true]{border-color:var(--cyan);background:#284640;color:#c7fff6}button.primary{color:#102923;background:var(--cyan);border-color:var(--cyan);font-weight:700}button:disabled{opacity:.42;cursor:default}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:1rem;padding:1rem 1.5rem;max-width:1600px;margin:auto}.workspace,aside{background:var(--surface);border:1px solid var(--line);border-radius:6px;min-width:0}.canvasbar,.sheet section{padding:.85rem 1rem;border-bottom:1px solid var(--line)}
+.canvasbar{display:flex;justify-content:space-between;align-items:center;gap:.65rem;flex-wrap:wrap}.canvasWrap{position:relative;background:#0a121a}canvas{width:100%;height:clamp(440px,65vh,760px);display:block;touch-action:none}.coordinates{font:12px "IBM Plex Mono",monospace;color:var(--soft)}
+.legend{padding:.65rem 1rem;gap:.8rem}.legend span{white-space:nowrap;color:var(--soft)}.dot{display:inline-block;width:.64rem;height:.64rem;margin-right:.3rem;background:var(--swatch);border-radius:2px}#heightLegend{min-height:1rem}.sheet{height:max-content}.sheet section:last-child{border:0}.fieldgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.55rem;margin-top:.65rem}label{display:flex;flex-direction:column;gap:.25rem;color:var(--soft);font-size:.79rem}
+input[type=number],select{width:100%;padding:.42rem .5rem;border-radius:3px;border:1px solid var(--line);background:#101923;color:var(--text);font-family:"IBM Plex Mono",monospace}.palette{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.35rem;margin-top:.55rem}
+#inspector p{margin-top:.55rem}.actions{margin-top:.65rem}.danger{color:#ffc5bf}.status{max-width:1600px;margin:auto;padding:0 1.5rem 1rem;color:var(--soft);overflow-wrap:anywhere}.status[data-error=true]{color:#ffadab}#waypoints{padding-left:1.35rem;margin:.55rem 0 0}#waypoints li{margin:.26rem 0}#waypoints button{margin-left:.35rem;padding:.18rem .35rem}
+@media(max-width:860px){header{align-items:flex-start;flex-direction:column}.layout{grid-template-columns:1fr;padding:.7rem}.sheet{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}canvas{height: min(68vh,560px);min-height:350px}}
+</style>
+</head>
+<body>
+<header>
+<div><h1>Chaos Tank Arena</h1><p>맵 에디터 · XZ 배치와 높이 확인</p></div>
+<div class="tools">
+<button id="open">JSON 열기</button><input id="fileInput" type="file" accept=".json,application/json" hidden>
+<button id="new">새 맵</button><button id="download">사본 다운로드</button><button id="save" class="primary">JSON 저장</button>
+</div>
+</header>
+<main class="layout">
+<section class="workspace" aria-label="맵 캔버스">
+<div class="canvasbar">
+<div class="modes"><button id="planMode" aria-pressed="true">평면도</button><button id="heightMode" aria-pressed="false">높이 맵</button></div>
+<span id="coordinates" class="coordinates">X — · Z —</span>
+</div>
+<div class="canvasWrap"><canvas id="mapCanvas" aria-label="X-Z 맵. 선택 도구로 오브젝트를 선택하거나 드래그합니다." tabindex="0"></canvas></div>
+<div class="legend">
+<span><i class="dot" style="--swatch:#83a6b6"></i>벽</span><span><i class="dot" style="--swatch:#efb56a"></i>경사로 ↟ −Z 상승</span><span><i class="dot" style="--swatch:#7ee0d3"></i>플레이어</span><span><i class="dot" style="--swatch:#ed8580"></i>적</span><span><i class="dot" style="--swatch:#e5a465"></i>나무통</span><span><i class="dot" style="--swatch:#b4a0d6"></i>바리케이드</span>
+<span id="heightLegend"></span>
+</div>
+</section>
+<aside class="sheet" aria-label="맵 편집 도구">
+<section><h2>맵 크기</h2><div class="fieldgrid">
+<label>X 너비 (m)<input id="mapWidth" type="number" min="16" max="256" step="1"></label>
+<label>Z 깊이 (m)<input id="mapDepth" type="number" min="16" max="256" step="1"></label>
+<label>셀 너비 (m)<input id="gridSize" type="number" min=".25" max="16" step=".25"></label>
+</div></section>
+<section><h2>배치 도구</h2>
+<div class="palette" id="palette">
+<button data-tool="select" aria-pressed="true">선택 / 이동</button><button data-tool="walls" aria-pressed="false">벽 추가</button>
+<button data-tool="ramps" aria-pressed="false">경사로 추가</button><button data-tool="enemies" aria-pressed="false">적 추가</button>
+<button data-tool="barrels" aria-pressed="false">나무통 추가</button><button data-tool="player" aria-pressed="false">시작점 지정</button>
+<button data-tool="barricade" aria-pressed="false">바리케이드 이동</button><button data-tool="patrol" aria-pressed="false" disabled>순찰점 추가</button>
+<button data-tool="laneMarks" aria-pressed="false">바닥 표식 추가</button>
+</div><p class="help">캔버스를 클릭해 배치합니다. 선택한 오브젝트는 드래그하거나 아래에서 수치로 이동합니다.</p>
+</section>
+<section><label>오브젝트 목록<select id="objectList"><option value="">선택</option></select></label></section>
+<section id="inspector" aria-label="선택 오브젝트"><h2>선택 오브젝트</h2><p>맵에서 오브젝트를 선택하세요.</p></section>
+</aside>
+</main>
+<p id="status" class="status" role="status">프로젝트의 assets/maps/arena.json을 열면 기존 배치를 수정할 수 있습니다.</p>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const canvas = $("mapCanvas");
+const context = canvas.getContext("2d");
+const labels = {walls:"벽", ramps:"경사로", enemies:"적", barrels:"나무통", laneMarks:"바닥 표식", player:"플레이어", barricade:"바리케이드"};
+const colors = {walls:"#83a6b6",ramps:"#efb56a",laneMarks:"#52b7b4",enemies:"#ed8580",barrels:"#e5a465",player:"#7ee0d3",barricade:"#b4a0d6"};
+const jsonType = [{description:"Arena map JSON",accept:{"application/json":[".json"]}}];
+function newMap() {
+    return {version:1,width:96,depth:96,cellSize:1,player:{x:0,z:24,yaw:0},walls:[],ramps:[],
+        enemies:[{x:0,z:-14,yaw:180,patrol:[]}],barrels:[],laneMarks:[],barricade:{x:8,z:0,width:3,depth:.8,height:2.1}};
+}
+let map = newMap();
+let savedState = JSON.stringify(map);
+let fileHandle = null, activeName = "";
+let selected = null, drag = null, activeTool = "select", viewMode = "plan";
+let saving = false;
+const dirty = () => JSON.stringify(map) !== savedState;
+const limit = (n,min,max) => Math.min(max, Math.max(min,n));
+const format = n => Number(n.toFixed(2));
+function status(message, error = false) { $("status").textContent = message; $("status").dataset.error = String(error); }
+function entries() {
+    return ["walls","ramps","barricade","laneMarks","barrels","enemies","player"].flatMap(kind =>
+        (Array.isArray(map[kind]) ? map[kind] : [map[kind]]).map((item,index) => ({kind,item,index})));
+}
+function sizeOf(kind,item) {
+    if (kind === "ramps") return [item.width,item.length];
+    if (kind === "walls" || kind === "barricade") return [item.width,item.depth];
+    return kind === "barrels" ? [1.24,1.24] : kind === "laneMarks" ? [1.6,1.6] : [2.4,2.8];
+}
+function validate(value) {
+    const number = (n,min,max,key) => {
+        if (typeof n !== "number" || !Number.isFinite(n) || n < min - 1e-8 || n > max + 1e-8)
+            throw Error(key + " 허용 범위: " + min + " ~ " + max);
+    };
+    if (!value || typeof value !== "object") throw Error("JSON 맵 객체가 필요합니다.");
+    number(value.version,1,1,"version"); number(value.width,16,256,"width");
+    number(value.depth,16,256,"depth"); number(value.cellSize,.25,16,"cellSize");
+    const point = (p,name,px=0,pz=0) => {
+        if (!p || typeof p !== "object") throw Error(name + " 좌표가 필요합니다.");
+        number(p.x,-value.width/2+px,value.width/2-px,name+".x");
+        number(p.z,-value.depth/2+pz,value.depth/2-pz,name+".z");
+    };
+    const rect = (p,name,d) => {
+        if (!p || typeof p !== "object") throw Error(name + " 크기가 필요합니다.");
+        number(p.width,.25,value.width,name+".width"); number(p[d],.25,value.depth,name+"."+d);
+        number(p.height,.1,24,name+".height"); point(p,name,p.width/2,p[d]/2);
+    };
+    const spawn = (p,name) => { point(p,name,1.6,1.6); number(p.yaw,-360,360,name+".yaw"); };
+    spawn(value.player,"player"); rect(value.barricade,"barricade","depth");
+    for (const key of ["walls","ramps","enemies","barrels"])
+        if (!Array.isArray(value[key])) throw Error(key + "는 배열이어야 합니다.");
+    if (!value.enemies.length) throw Error("맵에는 적이 최소 1대 있어야 합니다.");
+    value.walls.forEach((o,i) => rect(o,"벽 "+(i+1),"depth"));
+    value.ramps.forEach((o,i) => rect(o,"경사로 "+(i+1),"length"));
+    value.barrels.forEach((o,i) => point(o,"나무통 "+(i+1),.62,.62));
+    if (value.laneMarks !== undefined && !Array.isArray(value.laneMarks)) throw Error("바닥 표식은 배열이어야 합니다.");
+    (value.laneMarks || []).forEach((o,i) => point(o,"바닥 표식 "+(i+1)));
+    value.enemies.forEach((o,i) => {
+        const name = "적 "+(i+1); spawn(o,name);
+        if (!Array.isArray(o.patrol)) throw Error(name + " 순찰점은 배열이어야 합니다.");
+        o.patrol.forEach((p,j) => point(p,name+" 순찰점 "+(j+1)));
+    });
+}
+function setupInputs() {
+    const pairs = [["mapWidth","width"],["mapDepth","depth"],["gridSize","cellSize"]];
+    for (const [id,key] of pairs) {
+        $(id).value = map[key];
+        $(id).onchange = () => {
+            const field = $(id);
+            if (!field.reportValidity() || !Number.isFinite(field.valueAsNumber)) { field.value = map[key]; return; }
+            map[key] = field.valueAsNumber;
+            if (key !== "cellSize") {
+                try { validate(map); status("맵 크기를 변경했습니다."); }
+                catch (error) { status("경계 밖 오브젝트를 옮긴 뒤 저장하세요. " + error.message,true); }
+            }
+            draw();
+        };
+    }
+    updateInspector();
+}
+function setTool(tool) {
+    activeTool = tool;
+    for (const button of $("palette").querySelectorAll("button"))
+        button.setAttribute("aria-pressed", String(button.dataset.tool === tool));
+    canvas.style.cursor = tool === "select" ? "grab" : "crosshair";
+}
+function serialized() { return "\uFEFF" + JSON.stringify(map,null,2) + "\n"; }
+function acceptFile(text,name,handle) {
+    const next = JSON.parse(text.replace(/^\uFEFF/,""));
+    validate(next);
+    next.laneMarks ??= [];
+    map = next; savedState = JSON.stringify(map); activeName = name; fileHandle = handle;
+    selected = null; setTool("select"); setupInputs(); draw(); status(name + " · 열림");
+}
+function mayDiscard() { return !dirty() || window.confirm("저장하지 않은 변경을 버릴까요?"); }
+$("open").onclick = async () => {
+    if (saving || !mayDiscard()) return;
+    if (!window.showOpenFilePicker) { $("fileInput").click(); return; }
+    try {
+        const [handle] = await window.showOpenFilePicker({types:jsonType,multiple:false});
+        const file = await handle.getFile();
+        acceptFile(await file.text(),file.name,handle);
+    } catch (error) {
+        if (error.name === "SecurityError") $("fileInput").click();
+        else if (error.name !== "AbortError") status(error.message,true);
+    }
+};
+$("fileInput").onchange = async () => {
+    const file = $("fileInput").files[0];
+    try { if (file) acceptFile(await file.text(),file.name,null); }
+    catch (error) { status(error.message,true); }
+    finally { $("fileInput").value = ""; }
+};
+$("new").onclick = () => {
+    if (saving || !mayDiscard()) return;
+    map = newMap(); savedState = JSON.stringify(map); fileHandle = null; activeName = ""; selected = null;
+    setTool("select"); setupInputs(); draw(); status("새 맵 · 저장 위치를 지정하세요.");
+};
+$("save").onclick = async () => {
+    if (saving) return;
+    if (!fileHandle && !window.showSaveFilePicker) { status("이 브라우저에서는 사본 다운로드를 사용해 arena.json을 교체하세요.",true); return; }
+    try {
+        validate(map);
+        saving = true; $("save").disabled = true;
+        const snapshot = JSON.stringify(map);
+        const content = serialized();
+        const handle = fileHandle || await window.showSaveFilePicker({suggestedName:activeName || "arena.json",types:jsonType});
+        const stream = await handle.createWritable();
+        try { await stream.write(content); await stream.close(); }
+        catch (error) {
+            try { await stream.abort(); } catch {}
+            throw error;
+        }
+        fileHandle = handle; activeName = handle.name; savedState = snapshot;
+        status(activeName + " · 저장됨");
+    } catch (error) {
+        if (error.name !== "AbortError") status("저장할 수 없습니다. " + error.message,true);
+    } finally { saving = false; $("save").disabled = false; }
+};
+$("download").onclick = () => {
+    try { validate(map); }
+    catch (error) { status(error.message,true); return; }
+    const href = URL.createObjectURL(new Blob([serialized()],{type:"application/json"}));
+    const link = document.createElement("a");
+    link.href = href; link.download = activeName || "arena.json"; link.click();
+    setTimeout(() => URL.revokeObjectURL(href),500);
+    status("사본을 다운로드했습니다. 게임에 적용하려면 assets/maps/arena.json을 교체하세요.");
+};
+window.addEventListener("beforeunload", event => {
+    if (dirty()) { event.preventDefault(); event.returnValue = ""; }
+});
+
+$("objectList").onchange = () => {
+    selected = $("objectList").value === "" ? null : entries()[Number($("objectList").value)] || null;
+    setTool("select"); updateInspector(); draw();
+};
+function updateInspector() {
+    const objects = entries();
+    const listControl = $("objectList");
+    listControl.replaceChildren(new Option("선택",""));
+    objects.forEach((entry,index) => {
+        const n = Array.isArray(map[entry.kind]) ? " "+(entry.index+1) : "";
+        listControl.append(new Option(labels[entry.kind]+n,String(index)));
+    });
+    const selectedIndex = selected ? objects.findIndex(entry=>entry.item===selected.item) : -1;
+    listControl.value = selectedIndex < 0 ? "" : String(selectedIndex);
+    const pane = $("inspector");
+    pane.replaceChildren();
+    const heading = document.createElement("h2");
+    heading.textContent = selected ? labels[selected.kind] + " 속성" : "선택 오브젝트";
+    pane.append(heading);
+    const patrolButton = $("palette").querySelector('[data-tool="patrol"]');
+    patrolButton.disabled = !selected || selected.kind !== "enemies";
+    if (!selected) {
+        const hint = document.createElement("p"); hint.textContent = "맵에서 오브젝트를 선택하세요."; pane.append(hint);
+        return;
+    }
+    const {kind,item} = selected;
+    const fields = {x:"X (m)",z:"Z (m)",width:"너비 (m)",depth:"깊이 (m)",length:"경사 길이 (m)",height:"높이 (m)",yaw:"회전 (°)"};
+    const grid = document.createElement("div"); grid.className = "fieldgrid"; pane.append(grid);
+    for (const [key,labelText] of Object.entries(fields)) {
+        if (!(key in item)) continue;
+        const label = document.createElement("label"); label.textContent = labelText;
+        const input = document.createElement("input"); input.type = "number"; input.step = "any"; input.value = item[key];
+        label.append(input); grid.append(label);
+        input.onchange = () => {
+            if (Number.isFinite(input.valueAsNumber)) item[key] = input.valueAsNumber;
+            else input.value = item[key];
+            draw();
+        };
+    }
+    if (kind === "enemies") {
+        const caption = document.createElement("p"); caption.textContent = "순찰점 · 배치 도구에서 추가"; pane.append(caption);
+        const list = document.createElement("ol"); list.id = "waypoints";
+        item.patrol.forEach((point,index) => {
+            const row = document.createElement("li"); row.textContent = "X " + point.x + " · Z " + point.z;
+            const remove = document.createElement("button"); remove.textContent = "삭제"; remove.type = "button";
+            remove.onclick = () => { item.patrol.splice(index,1); updateInspector(); draw(); };
+            row.append(remove); list.append(row);
+        });
+        pane.append(list);
+    }
+    if (Array.isArray(map[kind])) {
+        const actions = document.createElement("div"); actions.className = "actions";
+        const remove = document.createElement("button"); remove.className = "danger"; remove.textContent = "선택 삭제";
+        remove.onclick = () => {
+            map[kind] = map[kind].filter(candidate => candidate !== item);
+            selected = null; setTool("select"); updateInspector(); draw();
+        };
+        actions.append(remove); pane.append(actions);
+    }
+}
+$("palette").onclick = event => { const button=event.target.closest("button"); if (button && !button.disabled) setTool(button.dataset.tool); };
+for (const [id,mode] of [["planMode","plan"],["heightMode","height"]]) {
+    $(id).onclick = () => {
+        viewMode=mode; $("planMode").setAttribute("aria-pressed",String(mode==="plan"));
+        $("heightMode").setAttribute("aria-pressed",String(mode==="height")); draw();
+    };
+}
+let transform = {cx:0,cy:0,scale:1};
+const sx = x => transform.cx + x * transform.scale;
+const sz = z => transform.cy + z * transform.scale;
+function rect(item,w,d) {
+    return [(sx(item.x-w/2)),(sz(item.z-d/2)),w*transform.scale,d*transform.scale];
+}
+function draw() {
+    const bounds = canvas.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(bounds.width*dpr)) canvas.width = Math.round(bounds.width*dpr);
+    if (canvas.height !== Math.round(bounds.height*dpr)) canvas.height = Math.round(bounds.height*dpr);
+    context.setTransform(dpr,0,0,dpr,0,0);
+    context.clearRect(0,0,bounds.width,bounds.height);
+    transform = {cx:bounds.width/2,cy:bounds.height/2,scale:Math.min((bounds.width-42)/map.width,(bounds.height-42)/map.depth)};
+    if (transform.scale <= 0) return;
+    const halfW=map.width/2, halfD=map.depth/2;
+    const arena = rect({x:0,z:0},map.width,map.depth);
+    context.fillStyle="#132330"; context.fillRect(...arena);
+    context.strokeStyle="#2e4858"; context.lineWidth=1; context.beginPath();
+    const grid = map.cellSize * Math.max(1,Math.ceil(7/(map.cellSize*transform.scale)));
+    for(let x=Math.ceil(-halfW/grid)*grid;x<=halfW;x+=grid){context.moveTo(sx(x),sz(-halfD));context.lineTo(sx(x),sz(halfD));}
+    for(let z=Math.ceil(-halfD/grid)*grid;z<=halfD;z+=grid){context.moveTo(sx(-halfW),sz(z));context.lineTo(sx(halfW),sz(z));}
+    context.stroke(); context.strokeStyle="#7892a0"; context.strokeRect(...arena);
+    const all = entries();
+    const maxHeight = Math.max(1,...all.map(({item})=>item.height || 0));
+    $("heightLegend").textContent = viewMode === "height" ? "높이 0 ~ " + format(maxHeight) + "m" : "";
+    context.save(); context.beginPath(); context.rect(...arena); context.clip();
+    for (const entry of all) {
+        const {kind,item} = entry;
+        const [w,d] = sizeOf(kind,item);
+        const box = rect(item,w,d);
+        const color = colors[kind];
+        context.lineWidth = selected && selected.item===item ? 2 : 1;
+        context.strokeStyle = selected && selected.item===item ? "#ffffff" : color;
+        if (["walls","ramps","barricade"].includes(kind)) {
+            if (viewMode === "height" && kind === "ramps") {
+                const gradient = context.createLinearGradient(0,box[1]+box[3],0,box[1]);
+                gradient.addColorStop(0,"#17334a");
+                gradient.addColorStop(1,"hsl("+(195-170*limit(item.height/maxHeight,0,1))+" 80% 61%)");
+                context.fillStyle=gradient;
+            } else if(viewMode==="height") {
+                context.fillStyle="hsl("+(195-170*limit(item.height/maxHeight,0,1))+" 74% 57%)";
+            } else context.fillStyle=color+"60";
+            context.fillRect(...box); context.strokeRect(...box);
+            if(kind==="ramps"){
+                const x=sx(item.x), top=box[1]+Math.min(6,box[3]*.18), bottom=box[1]+box[3]-Math.min(6,box[3]*.18);
+                context.beginPath();context.moveTo(x,bottom);context.lineTo(x,top);
+                context.moveTo(x-4,top+5);context.lineTo(x,top);context.lineTo(x+4,top+5);context.stroke();
+            }
+            if(viewMode==="height" && box[2]>21 && box[3]>14){
+                context.fillStyle="#e6f2f4";context.font="10px monospace";context.fillText(format(item.height)+"m",box[0]+3,box[1]+12);
+            }
+        } else {
+            context.fillStyle=color; context.beginPath();
+            context.arc(sx(item.x),sz(item.z),Math.max(3,w*transform.scale/2),0,Math.PI*2);context.fill();context.stroke();
+            if("yaw" in item) {
+                const angle=item.yaw*Math.PI/180;
+                const x=sx(item.x), y=sz(item.z), len=Math.max(8,transform.scale*2.3);
+                context.strokeStyle=selected && selected.item===item ? "#fff" : color;
+                context.beginPath();context.moveTo(x,y);context.lineTo(x-Math.sin(angle)*len,y-Math.cos(angle)*len);context.stroke();
+            }
+        }
+    }
+    if(selected?.kind==="enemies" && selected.item.patrol.length) {
+        const {item}=selected;context.strokeStyle="#ffb99e";context.fillStyle="#ffb99e";context.setLineDash([4,3]);
+        context.beginPath();context.moveTo(sx(item.x),sz(item.z));
+        for(const p of item.patrol)context.lineTo(sx(p.x),sz(p.z));
+        context.stroke();context.setLineDash([]);
+        for(const p of item.patrol)context.fillRect(sx(p.x)-2,sz(p.z)-2,4,4);
+    }
+    context.restore();
+    context.fillStyle="#9cb9c4";context.font="11px monospace";context.fillText("−Z",arena[0]+2,arena[1]-5);
+    context.fillText("+X",arena[0]+arena[2]-19,arena[1]+arena[3]+15);
+}
+function pointer(event) {
+    const box=canvas.getBoundingClientRect();
+    return {x:(event.clientX-box.left-transform.cx)/transform.scale,z:(event.clientY-box.top-transform.cy)/transform.scale};
+}
+function snap(n) { return format(Math.round(n/map.cellSize)*map.cellSize); }
+function move(item,kind,point) {
+    const [w,d]=sizeOf(kind,item);
+    const padX=kind==="enemies"||kind==="player"?1.6:w/2;
+    const padZ=kind==="enemies"||kind==="player"?1.6:d/2;
+    item.x=format(limit(snap(point.x),-map.width/2+padX,map.width/2-padX));
+    item.z=format(limit(snap(point.z),-map.depth/2+padZ,map.depth/2-padZ));
+}
+canvas.onpointerdown = event => {
+    if(event.button!==0) return;
+    const point=pointer(event);
+    if(Math.abs(point.x)>map.width/2 || Math.abs(point.z)>map.depth/2) return;
+    if(activeTool==="select") {
+        selected=entries().reverse().find(({kind,item})=>{
+            const [w,d]=sizeOf(kind,item), slop=3/transform.scale;
+            return Math.abs(item.x-point.x)<=w/2+slop && Math.abs(item.z-point.z)<=d/2+slop;
+        }) || null;
+        if(selected) {
+            drag={x:selected.item.x-point.x,z:selected.item.z-point.z,id:event.pointerId};
+            canvas.setPointerCapture(event.pointerId);
+        }
+    } else if(activeTool==="patrol") {
+        if (selected?.kind==="enemies")
+            selected.item.patrol.push({x:limit(snap(point.x),-map.width/2,map.width/2),z:limit(snap(point.z),-map.depth/2,map.depth/2)});
+    } else {
+        const defaults={walls:{width:5,depth:1,height:3},ramps:{width:5,length:8,height:2.8},enemies:{yaw:180,patrol:[]},barrels:{},laneMarks:{}};
+        const item=Array.isArray(map[activeTool]) ? {x:0,z:0,...defaults[activeTool]} : map[activeTool];
+        move(item,activeTool,point);
+        if(Array.isArray(map[activeTool])) map[activeTool].push(item);
+        selected={kind:activeTool,item};
+        setTool("select");
+    }
+    updateInspector();draw();
+};
+canvas.onpointermove = event => {
+    const point=pointer(event);
+    $("coordinates").textContent="X "+format(point.x)+" · Z "+format(point.z);
+    if(!drag || event.pointerId!==drag.id || !selected)return;
+    move(selected.item,selected.kind,{x:point.x+drag.x,z:point.z+drag.z});draw();
+};
+function endDrag(){ if(drag){drag=null;updateInspector();draw();} }
+canvas.onpointerup=endDrag; canvas.onpointercancel=endDrag; canvas.onlostpointercapture=endDrag;
+new ResizeObserver(draw).observe(canvas);
+setupInputs();setTool("select");draw();
+</script>
+</body>
+</html>

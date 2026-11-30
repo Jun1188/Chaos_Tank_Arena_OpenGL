@@ -35,6 +35,13 @@ assimp
 
 마우스로 카메라와 포신을 조작한다. `W/S`는 조준 방향 기준 전진·후진, `D/A`는 옆걸음이다. `LMB`로 사격하고 `RMB`를 눌러 줌한다. `Space`는 폭발 도약, `Shift+Space`는 강화 도약이다. `Shift`는 부스트, `r`은 차체 정렬, `Shift+R/F5`는 재시작이다. [구현 및 사용자 검사](docs/GAMEPLAY_IMPLEMENTATION_PLAN.md#cp065)
 
+## 맵 에디터
+
+1. Edge 또는 Chrome에서 [맵 에디터](tools/map-editor.html)를 열고 **JSON 열기**로 저장소의 [arena.json](assets/maps/arena.json)을 선택한다.
+2. 평면도에서 벽·경사로·적·나무통을 배치한다. 플레이어 시작점, 적 순찰점, 바리케이드와 바닥 표식도 편집할 수 있다. 선택 속성에서 벽·경사로의 너비·길이·높이를 조절한다. 높이 맵은 구조물 높이와 경사로의 북쪽 상승을 색으로 보여준다.
+3. **JSON 저장**을 눌러 같은 파일에 쓴다. 브라우저가 쓰기 권한을 요청하면 해당 파일을 허용한다. 직접 저장을 지원하지 않는 브라우저에서는 **사본 다운로드** 후 `assets/maps/arena.json`을 교체한다.
+4. Visual Studio에서 빌드한다. MSBuild가 `arena.json`을 중간 디렉터리의 C++ 헤더로 변환하고 실행 파일에 포함한다. 편집한 JSON은 다음 빌드에 적용된다.
+
 ## 협업 규칙
 
 - 각자 별도 clone 또는 worktree에서 작업한다. 변준영은 `game/<작업명>`, 박재성은 `render/<작업명>` 브랜치를 최신 `main`에서 만든다. 담당 기능 단위로 커밋하고 PR로 통합한다.

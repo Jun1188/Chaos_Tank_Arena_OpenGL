@@ -13,6 +13,7 @@ void TrickshotController::reset(const TrickshotConfig& config)
     state_ = TrickshotState::Idle;
     zoomSource_ = ZoomTriggerSource::None;
     selectedTargetId_ = kInvalidEntityId;
+    selection_ = {};
     mildAirborneSlowActive_ = false;
     usedThisAirborne_ = false;
     showClickIcon_ = false;
@@ -47,53 +48,56 @@ float TrickshotController::nonFocusTimeScale(bool isAirborne) const
     return (isAirborne && mildAirborneSlowActive_) ? config_.airborneMildSlowScale : 1.0f;
 }
 
-EntityId TrickshotController::selectTarget(
+ZoomPick TrickshotController::pick(
     const glm::vec2& cursorPos,
     const PresentedView& view,
     std::span<const TraceCollider> displayedColliders,
     EntityId playerId)
 {
+    ZoomPick result{};
     if (!view.valid)
+        return result;
+
+    const glm::vec4 vp{view.viewport};
+    const glm::vec2 normalized = cursorPos / view.windowSize;
+    const glm::vec2 pixel = glm::vec2{vp} + glm::vec2{normalized.x, 1.0f - normalized.y} * glm::vec2{vp.z, vp.w};
+    const glm::vec3 nearPt = glm::unProject(glm::vec3{pixel, 0.0f}, view.view, view.projection, vp);
+    const glm::vec3 farPt = glm::unProject(glm::vec3{pixel, 1.0f}, view.view, view.projection, vp);
+    const float length = glm::length(farPt - nearPt);
+    if (length < 1e-4f || !std::isfinite(length))
+        return result;
+
+    result.direction = (farPt - nearPt) / length;
+    result.contact = Physics::traceSegment(nearPt, nearPt + result.direction * 250.0f, displayedColliders, playerId);
+    for (const TraceCollider& collider : displayedColliders)
     {
-        selectedTargetId_ = kInvalidEntityId;
-        return selectedTargetId_;
+        if (collider.ownerId == result.contact.entityId && collider.part == result.contact.part)
+        {
+            result.localHit = glm::transpose(collider.box.axes) * (result.contact.point - collider.box.center);
+            break;
+        }
     }
+    return result;
+}
 
-    const float scaleX = (view.windowSize.x > 1.0f) ? (static_cast<float>(view.viewport.z) / view.windowSize.x) : 1.0f;
-    const float scaleY = (view.windowSize.y > 1.0f) ? (static_cast<float>(view.viewport.w) / view.windowSize.y) : 1.0f;
-    const float fbX = static_cast<float>(view.viewport.x) + cursorPos.x * scaleX;
-    const float fbY = static_cast<float>(view.viewport.y) + (view.windowSize.y - cursorPos.y) * scaleY;
-    const glm::vec4 vp{
-        static_cast<float>(view.viewport.x),
-        static_cast<float>(view.viewport.y),
-        static_cast<float>(view.viewport.z),
-        static_cast<float>(view.viewport.w)};
-
-    const glm::vec3 nearPt = glm::unProject(glm::vec3{fbX, fbY, 0.0f}, view.view, view.projection, vp);
-    const glm::vec3 farPt = glm::unProject(glm::vec3{fbX, fbY, 1.0f}, view.view, view.projection, vp);
-    const glm::vec3 diff = farPt - nearPt;
-    const float lenSq = glm::dot(diff, diff);
-    if (lenSq < 1e-8f)
-    {
-        selectedTargetId_ = kInvalidEntityId;
-        return selectedTargetId_;
-    }
-
-    const glm::vec3 rayDir = diff / std::sqrt(lenSq);
-    const SegmentHit hit = Physics::traceSegment(nearPt, nearPt + rayDir * 250.0f, displayedColliders, playerId);
-
-    if (hit.hit && hit.entityId != kInvalidEntityId && hit.part != PartKind::Terrain && hit.part != PartKind::Prop)
-    {
-        selectedTargetId_ = hit.entityId;
+void TrickshotController::select(const ZoomPick& result)
+{
+    selection_ = result;
+    const PartKind part = result.contact.part;
+    const bool tankHit = part == PartKind::Body || part == PartKind::Turret || part == PartKind::Barrel;
+    selectedTargetId_ = tankHit ? result.contact.entityId : kInvalidEntityId;
+    if (selectedTargetId_ != kInvalidEntityId)
         std::println("[CP02] Focus selected | Target ID={}", selectedTargetId_);
-    }
-    else
-    {
-        if (selectedTargetId_ != kInvalidEntityId)
-            std::println("[CP02] Focus cleared (occluded or empty)");
-        selectedTargetId_ = kInvalidEntityId;
-    }
-    return selectedTargetId_;
+    else if (part == PartKind::Wall)
+        std::println("[CP02] Focus blocked by wall");
+}
+
+glm::vec3 TrickshotController::selectedAnchor(const shared::TankPose& pose) const
+{
+    const OBB& part = selection_.contact.part == PartKind::Body ? pose.bodyOBB
+        : selection_.contact.part == PartKind::Barrel ? pose.barrelOBB : pose.turretOBB;
+    // Tuck the saved surface hit slightly inward to preserve a grazing selection as the tank moves.
+    return part.center + part.axes * (selection_.localHit * 0.96f);
 }
 
 bool TrickshotController::canEnter(
@@ -120,6 +124,11 @@ void TrickshotController::beginZoom(ZoomTriggerSource source, const glm::vec3& i
     freeZoomBaseDir_ = (len > 1e-4f) ? (initialAimDir / len) : glm::vec3{0.0f, 0.0f, -1.0f};
     if (state_ == TrickshotState::Idle)
         subCamInitialized_ = false;
+    if (source == ZoomTriggerSource::LeftHold)
+    {
+        selectedTargetId_ = kInvalidEntityId;
+        selection_ = {};
+    }
     zoomSource_ = source;
     state_ = TrickshotState::TransitionIn;
     timeScale_ = config_.slowTimeScale;
@@ -150,7 +159,11 @@ void TrickshotController::endZoom(const char* reason, bool isAirborne)
     if (transitionT_ > 0.0f)
         state_ = TrickshotState::TransitionOut;
     else
+    {
         state_ = TrickshotState::Idle;
+        selectedTargetId_ = kInvalidEntityId;
+        selection_ = {};
+    }
 }
 
 void TrickshotController::adjustZoomAim(const glm::vec2& mouseDelta)
@@ -241,7 +254,11 @@ void TrickshotController::update(
         showClickIcon_ = false;
         transitionT_ = std::max(0.0f, transitionT_ - dt / std::max(config_.transitionOutDurationSec, 1e-4f));
         if (transitionT_ <= 0.0f)
+        {
             state_ = TrickshotState::Idle;
+            selectedTargetId_ = kInvalidEntityId;
+            selection_ = {};
+        }
         break;
     }
 
@@ -265,7 +282,7 @@ void TrickshotController::update(
     {
         const glm::vec3 aimOrigin = playerPos + glm::vec3{0.0f, 1.35f, 0.0f};
         const bool hasTarget = (selectedTargetId_ != kInvalidEntityId && targetAlive);
-        const glm::vec3 targetCenter = targetPos + glm::vec3{0.0f, 0.9f, 0.0f};
+        const glm::vec3 targetCenter = targetPos;
         const glm::vec3 aimPoint = computeAimWorldTarget(aimOrigin, hasTarget, targetCenter);
         glm::vec3 aimDir = aimPoint - aimOrigin;
         const float aimLen = glm::length(aimDir);

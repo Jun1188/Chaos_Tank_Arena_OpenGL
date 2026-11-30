@@ -444,11 +444,11 @@ OBB TankEntity::contactHull() const
     return hull;
 }
 
-void TankEntity::separateContact(const glm::vec3& displacement, const RampSurface* ramp, float arenaHalfExtent)
+void TankEntity::separateContact(const glm::vec3& displacement, const RampSurface* ramp, const glm::vec2& arenaHalfExtents)
 {
     curr_.bodyPos += displacement;
-    curr_.bodyPos.x = std::clamp(curr_.bodyPos.x, -arenaHalfExtent, arenaHalfExtent);
-    curr_.bodyPos.z = std::clamp(curr_.bodyPos.z, -arenaHalfExtent, arenaHalfExtent);
+    curr_.bodyPos.x = std::clamp(curr_.bodyPos.x, -arenaHalfExtents.x, arenaHalfExtents.x);
+    curr_.bodyPos.z = std::clamp(curr_.bodyPos.z, -arenaHalfExtents.y, arenaHalfExtents.y);
     const float surface = ramp ? ramp->heightAt(curr_.bodyPos.x, curr_.bodyPos.z) : 0.0f;
     const float clearance = minBodyYAboveSurface(curr_.bodyRot, spec_);
     curr_.bodyPos.y = std::max(curr_.bodyPos.y, surface + clearance - 0.035f);
@@ -494,7 +494,7 @@ void TankEntity::applyDrive(
     float dt,
     const RampSurface* ramp,
     std::span<const OBB> solidObstacles,
-    float arenaHalfExtent,
+    glm::vec2 arenaHalfExtents,
     const glm::vec3* playerForwardXZ)
 {
     if (!alive())
@@ -563,16 +563,16 @@ void TankEntity::applyDrive(
         if (groundSpeed > 38.0f)
             groundVel *= 38.0f / groundSpeed;
         glm::vec3 candidatePos{
-            std::clamp(curr_.bodyPos.x + groundVel.x * dt, -arenaHalfExtent, arenaHalfExtent),
+            std::clamp(curr_.bodyPos.x + groundVel.x * dt, -arenaHalfExtents.x, arenaHalfExtents.x),
             curr_.bodyPos.y,
-            std::clamp(curr_.bodyPos.z + groundVel.z * dt, -arenaHalfExtent, arenaHalfExtent)};
+            std::clamp(curr_.bodyPos.z + groundVel.z * dt, -arenaHalfExtents.y, arenaHalfExtents.y)};
 
         const bool wasOnRamp = curr_.onRamp;
         const float bodyRadius = std::min(spec_.bodyHalfExtents.x, spec_.bodyHalfExtents.z);
         resolveRampSideAndBackWalls(candidatePos, groundVel, previousPos, wasOnRamp, bodyRadius, ramp);
         resolveSolidObstacles(candidatePos, groundVel, curr_.bodyRot, solidObstacles, spec_);
-        candidatePos.x = std::clamp(candidatePos.x, -arenaHalfExtent, arenaHalfExtent);
-        candidatePos.z = std::clamp(candidatePos.z, -arenaHalfExtent, arenaHalfExtent);
+        candidatePos.x = std::clamp(candidatePos.x, -arenaHalfExtents.x, arenaHalfExtents.x);
+        candidatePos.z = std::clamp(candidatePos.z, -arenaHalfExtents.y, arenaHalfExtents.y);
 
         const float nextX = candidatePos.x;
         const float nextZ = candidatePos.z;
@@ -711,8 +711,8 @@ void TankEntity::applyDrive(
     const float bodyRadius = std::min(spec_.bodyHalfExtents.x, spec_.bodyHalfExtents.z);
     resolveRampSideAndBackWalls(curr_.bodyPos, curr_.velocity, previousPos, false, bodyRadius, ramp);
     resolveSolidObstacles(curr_.bodyPos, curr_.velocity, curr_.bodyRot, solidObstacles, spec_, 0.24f);
-    curr_.bodyPos.x = std::clamp(curr_.bodyPos.x, -arenaHalfExtent, arenaHalfExtent);
-    curr_.bodyPos.z = std::clamp(curr_.bodyPos.z, -arenaHalfExtent, arenaHalfExtent);
+    curr_.bodyPos.x = std::clamp(curr_.bodyPos.x, -arenaHalfExtents.x, arenaHalfExtents.x);
+    curr_.bodyPos.z = std::clamp(curr_.bodyPos.z, -arenaHalfExtents.y, arenaHalfExtents.y);
 
     if (hullAlignActive_)
     {
@@ -782,8 +782,8 @@ void TankEntity::applyDrive(
     {
         resolveRampSideAndBackWalls(curr_.bodyPos, curr_.velocity, previousPos, false, bodyRadius, ramp);
         resolveSolidObstacles(curr_.bodyPos, curr_.velocity, curr_.bodyRot, solidObstacles, spec_);
-        curr_.bodyPos.x = std::clamp(curr_.bodyPos.x, -arenaHalfExtent, arenaHalfExtent);
-        curr_.bodyPos.z = std::clamp(curr_.bodyPos.z, -arenaHalfExtent, arenaHalfExtent);
+        curr_.bodyPos.x = std::clamp(curr_.bodyPos.x, -arenaHalfExtents.x, arenaHalfExtents.x);
+        curr_.bodyPos.z = std::clamp(curr_.bodyPos.z, -arenaHalfExtents.y, arenaHalfExtents.y);
 
         const float resolvedSurface = ramp ? ramp->heightAt(curr_.bodyPos.x, curr_.bodyPos.z) : 0.0f;
         curr_.bodyPos.y = resolvedSurface + minBodyYAboveSurface(curr_.bodyRot, spec_);

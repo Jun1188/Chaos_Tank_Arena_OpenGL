@@ -234,6 +234,9 @@ void SandTankModel::appendNode(const aiNode& source, const aiScene& scene, int p
     node.parent = parent;
     node.local = toGlm(source.mTransformation);
     node.name = source.mName.C_Str();
+    node.upperAssembly = node.name == "Turret" || node.name == "Barrel"
+        || node.name == "Cockpit" || node.name == "Sensor"
+        || (parent >= 0 && nodes_[parent].upperAssembly);
 
     for (unsigned int i = 0; i < source.mNumMeshes; ++i)
     {
@@ -323,7 +326,7 @@ void SandTankModel::appendNode(const aiNode& source, const aiScene& scene, int p
 
 void SandTankModel::draw(const game::TankPose& pose, const glm::vec3& tint,
     const glm::mat4& view, const glm::mat4& projection,
-    float alpha, TankRenderFilter filter)
+    float alpha, TankRenderFilter filter, float redOverlayAlpha)
 {
     if (!ready())
         return;
@@ -341,6 +344,8 @@ void SandTankModel::draw(const game::TankPose& pose, const glm::vec3& tint,
     if (baseMapLocation >= 0)
         glUniform1i(baseMapLocation, 0);
 
+    const int redLocation = glGetUniformLocation(program_, "redOverlayAlpha");
+    glUniform1f(redLocation, redOverlayAlpha);
     const glm::mat4 flipYawPi = glm::rotate(glm::mat4{1.0f}, glm::pi<float>(), glm::vec3{0.0f, 1.0f, 0.0f});
     glActiveTexture(GL_TEXTURE0);
 
@@ -372,6 +377,9 @@ void SandTankModel::draw(const game::TankPose& pose, const glm::vec3& tint,
         if (filter == TankRenderFilter::BarrelOnly && !isBarrel)
             continue;
         if (filter == TankRenderFilter::NonBarrelOnly && isBarrel)
+            continue;
+        if ((filter == TankRenderFilter::UpperOnly && !node.upperAssembly)
+            || (filter == TankRenderFilter::HullOnly && node.upperAssembly))
             continue;
 
         glUniformMatrix4fv(modelLocation, 1, GL_FALSE, glm::value_ptr(world));
