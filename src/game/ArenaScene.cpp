@@ -497,10 +497,10 @@ void ArenaScene::reset(shared::MatchOutcome initialOutcome)
     floorBox_ = OBB{};
     floorBox_.center = glm::vec3{0.0f, -kFloorHalfThickness, 0.0f};
     floorBox_.axes = glm::mat3{1.0f};
-    floorBox_.halfExtents = glm::vec3{arena_map::mapWidth * 0.5f, kFloorHalfThickness, arena_map::mapDepth * 0.5f};
+    floorBox_.halfExtents = glm::vec3{map_.width * 0.5f, kFloorHalfThickness, map_.depth * 0.5f};
 
     ramps_.clear();
-    for (const auto& source : arena_map::ramps)
+    for (const auto& source : map_.ramps)
     {
         RampGeometry geometry{};
         auto& ramp = geometry.surface;
@@ -530,7 +530,7 @@ void ArenaScene::reset(shared::MatchOutcome initialOutcome)
 
     // South staging yard -> staggered gates -> north yard. The east ramp crosses the low side gate.
     walls_.clear();
-    for (const auto& wall : arena_map::walls)
+    for (const auto& wall : map_.walls)
         walls_.push_back({{wall.x, wall.height * 0.5f, wall.z}, glm::mat3{1.0f},
             {wall.width * 0.5f, wall.height * 0.5f, wall.depth * 0.5f}});
 
@@ -540,30 +540,27 @@ void ArenaScene::reset(shared::MatchOutcome initialOutcome)
         const glm::vec3 point{x, 0.0f, z};
         return glm::vec3{x, surfaceHeight(point), z};
     };
-    const auto& start = arena_map::player;
+    const auto& start = map_.player;
     player_.reset(playerId, spawnPosition(start.x, start.z), glm::radians(start.degrees), makeSandTankSpec());
 
     enemies_.clear();
     const TankSpec enemySpec = makeArenaEnemySpec();
-    for (const auto& record : arena_map::enemies)
+    for (const auto& record : map_.enemies)
     {
         std::vector<glm::vec3> patrol;
-        for (std::size_t i = 0; i < record.patrolCount; ++i)
-        {
-            const auto& waypoint = arena_map::patrol[record.patrolStart + i];
+        for (const auto& waypoint : record.patrol)
             patrol.push_back({waypoint.x, 0.0f, waypoint.z});
-        }
         const auto& enemy = record.spawn;
         spawnEnemy(enemySpec, spawnPosition(enemy.x, enemy.z), glm::radians(enemy.degrees), std::move(patrol));
     }
 
     // Movable cover has the same footprint here and in the editor.
-    const auto& cover = arena_map::barricade;
+    const auto& cover = map_.barricade;
     const glm::vec3 coverGround = spawnPosition(cover.x, cover.z);
     barricade_.reset(nextEntityId_++, coverGround + glm::vec3{0.0f, cover.height * 0.5f, 0.0f},
         {cover.width * 0.5f, cover.height * 0.5f, cover.depth * 0.5f});
     drums_.clear();
-    for (const auto& position : arena_map::barrels)
+    for (const auto& position : map_.barrels)
     {
         const glm::vec3 center = spawnPosition(position.x, position.z) + glm::vec3{0.0f, 0.85f, 0.0f};
         drums_.push_back({nextEntityId_++, {center, glm::mat3{1.0f}, kDrumHalfExtents}});
@@ -667,7 +664,7 @@ float ArenaScene::surfaceHeight(const glm::vec3& position) const
 glm::vec3 ArenaScene::boundFollowEye(glm::vec3 eye, const glm::vec3& playerPos) const
 {
     // The outermost wall centers on each axis enclose the arena in arena.json.
-    const auto& walls = arena_map::walls;
+    const auto& walls = map_.walls;
     if (walls.empty())
         return eye;
     const auto [west, east] = std::minmax_element(walls.begin(), walls.end(),
@@ -891,6 +888,12 @@ void ArenaScene::queueZoomPick(const PresentedView& view)
 bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedView& view)
 {
     ++stateRevision_;
+    if (pendingRestartNotice_)
+    {
+        // The scene was already rebuilt by reloadMap; report it once so the caller resets input, time and camera.
+        pendingRestartNotice_ = false;
+        return true;
+    }
     const bool canStart = cmd.startRequested && matchOutcome_ != shared::MatchOutcome::Playing;
     const bool canRestart = cmd.restartRequested && matchOutcome_ != shared::MatchOutcome::Title;
     if (canStart || canRestart)
@@ -1783,7 +1786,7 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
     }
 
     const glm::vec3 lanePaint{0.30f, 0.69f, 0.71f};
-    for (const auto& position : arena_map::laneMarks)
+    for (const auto& position : map_.laneMarks)
     {
         const glm::vec3 ground{position.x, 0.0f, position.z};
         const glm::vec3 mark = ground + glm::vec3{0, surfaceHeight(ground) + 0.018f, 0};
@@ -2230,6 +2233,20 @@ void runCp05UnitChecks()
         chaseOk,
         patrolOk);
 }
+bool ArenaScene::reloadMap(std::string& message)
+{
+    MapData next{};
+    if (!loadMapFile(next, message))
+    {
+        message += std::format(", keeping '{}'", map_.source);
+        return false;
+    }
+    map_ = std::move(next);
+    reset(matchOutcome_ == shared::MatchOutcome::Title ? shared::MatchOutcome::Title : shared::MatchOutcome::Playing);
+    pendingRestartNotice_ = true;
+    return true;
+}
+
 glm::vec3 ArenaScene::editorGroundPoint(const glm::vec3& pos) const
 {
     const glm::vec2 limit = driveBounds();

@@ -9,6 +9,7 @@
     <ClCompile Include="$(MSBuildThisFileDirectory)EnemyBt.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)GameHud.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)LiveLink.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)MapData.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Physics.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)TankEntity.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)TimeManager.cpp" />
@@ -21,6 +22,7 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)GameHud.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)LiveLink.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)LiveTuning.h" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)MapData.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)MiniJson.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)Physics.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)TankEntity.h" />

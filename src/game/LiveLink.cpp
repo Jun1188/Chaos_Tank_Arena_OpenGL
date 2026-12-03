@@ -289,6 +289,8 @@ bool LiveLink::applySceneCommand(ArenaScene& scene, const json::Value& command)
         scene.editorMove(readId(), readPos(), message);
     else if (op == "remove_entity")
         scene.editorRemove(readId(), message);
+    else if (op == "reload_map")
+        scene.reloadMap(message);
     else if (op == "reload_bt")
         bt::reloadEnemyTree(message);
     else if (op == "spawn_entity")

@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "game/MapData.h"
 #include "game/Physics.h"
 #include "game/TankEntity.h"
 #include "game/TimeManager.h"
@@ -166,6 +167,9 @@ public:
     bool editorSpawn(std::string_view kind, const glm::vec3& pos, EntityId& outId, std::string& message);
     bool editorRemove(EntityId id, std::string& message);
     EntityId editorSelectedId() const { return editorSelectedId_; }
+    // Re-reads assets/maps/arena.json and restarts the round on success; keeps the current map otherwise.
+    bool reloadMap(std::string& message);
+    const MapData& map() const { return map_; }
     std::vector<EditorPropInfo> editorProps() const;
 
 private:
@@ -239,6 +243,8 @@ private:
     bool debugOverlay_{false};
     float playerDriveInput_{0.0f};
     EntityId editorSelectedId_{kInvalidEntityId};
+    MapData map_{builtInMap()};
+    bool pendingRestartNotice_{false};
     // Bumped whenever scene state may change outside const queries; keys the camera blocker cache.
     std::uint64_t stateRevision_{0};
     mutable std::vector<OBB> cameraBlockers_{};
