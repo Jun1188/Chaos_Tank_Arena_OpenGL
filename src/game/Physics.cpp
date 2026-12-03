@@ -14,10 +14,24 @@ glm::vec3 localInverseInertia(const OBB& body, float inverseMass)
     return glm::vec3{7.5f * inverseMass}
         / glm::max(glm::vec3{h.y + h.z, h.x + h.z, h.x + h.y}, glm::vec3{0.001f});
 }
+
+// World-axis half size of the box's bounding AABB.
+glm::vec3 worldHalfExtents(const OBB& box)
+{
+    glm::vec3 r{0.0f};
+    for (int i = 0; i < 3; ++i)
+        r += box.halfExtents[i] * glm::abs(box.axes[i]);
+    return r;
+}
 } // namespace
 
 bool contactOBB(const OBB& a, const OBB& b, glm::vec3& normal, float& depth)
 {
+    // Broad phase: world X/Y/Z are valid separating axes, so a gap here is a definite miss
+    // and skips the 15-axis SAT below for far-apart pairs.
+    const glm::vec3 gap = glm::abs(a.center - b.center) - (worldHalfExtents(a) + worldHalfExtents(b));
+    if (gap.x >= 0.0f || gap.y >= 0.0f || gap.z >= 0.0f)
+        return false;
     depth = std::numeric_limits<float>::max();
     const glm::vec3 offset = a.center - b.center;
     auto overlaps = [&](glm::vec3 axis) {
@@ -211,10 +225,17 @@ SegmentHit traceSegment(
 {
     SegmentHit best{};
     best.fraction = std::numeric_limits<float>::infinity();
+    const glm::vec3 segMin = glm::min(start, end);
+    const glm::vec3 segMax = glm::max(start, end);
 
     for (const TraceCollider& collider : colliders)
     {
         if (ignoreOwnerId != kInvalidEntityId && collider.ownerId == ignoreOwnerId)
+            continue;
+        // Broad phase: skip boxes whose world AABB misses the segment's AABB.
+        const glm::vec3 boxHalf = worldHalfExtents(collider.box);
+        if (glm::any(glm::lessThan(collider.box.center + boxHalf, segMin))
+            || glm::any(glm::greaterThan(collider.box.center - boxHalf, segMax)))
             continue;
 
         float fraction = 1.0f;
