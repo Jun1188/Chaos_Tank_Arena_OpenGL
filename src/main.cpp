@@ -16,6 +16,8 @@
 #include "game/ArenaScene.h"
 #include "game/CameraMotion.h"
 #include "game/GameHud.h"
+#include "game/LiveLink.h"
+#include "game/LiveTuning.h"
 #include "game/TimeManager.h"
 #include "render/ParticleFx.h" // [render:particles]
 #include "render/DynamicLightPool.h" // [render:dynamiclight]
@@ -68,6 +70,13 @@ struct RuntimeState
     render::DynamicLightPool dynamicLights{}; // [render:dynamiclight]
     float trailTimer{};
     bool debugBurstHeld{};
+    game::LiveLink liveLink{}; // live editor bridge (docs/editor/LIVE_PROTOCOL.md)
+    bool livePaused{false};
+    bool liveStepRequested{false};
+    bool liveWireframe{false};
+    bool liveParticles{true};
+    std::string liveDebugView{"none"};
+    int frameTicks{0};
 
     std::string lastWindowTitle{};
 
@@ -107,9 +116,10 @@ void updateManualCamera(float rawDt)
     const float alpha = runtime.scene.matchOutcome() == shared::MatchOutcome::Playing
         ? runtime.timeManager.alpha() : 1.0f;
     const game::AimCameraContext ctx = runtime.scene.cameraAimContext(alpha);
-    const float angleBlend = 1.0f - std::exp(-8.0f * rawDt);
-    const float yawStep = glm::radians(240.0f) * rawDt;
-    const float pitchStep = glm::radians(120.0f) * rawDt;
+    const game::LiveTuning::Camera& tune = game::liveTuning().camera;
+    const float angleBlend = 1.0f - std::exp(-tune.angleFollowRate * rawDt);
+    const float yawStep = glm::radians(tune.yawRateDeg) * rawDt;
+    const float pitchStep = glm::radians(tune.pitchRateDeg) * rawDt;
     runtime.camYaw = wrapAnglePiMain(runtime.camYaw + std::clamp(
         wrapAnglePiMain(runtime.aimYaw - runtime.camYaw) * angleBlend, -yawStep, yawStep));
     const float pitchTarget = std::clamp(runtime.aimPitch, -0.55f, 0.20f);
@@ -119,7 +129,7 @@ void updateManualCamera(float rawDt)
     const glm::vec3 right = glm::cross(forward, glm::vec3{0.0f, 1.0f, 0.0f});
     const bool recoilHop = runtime.scene.player().isInRecoilHop();
     const float height = ctx.airborne && !recoilHop ? std::max(0.0f, ctx.heightAboveGround - 0.85f) : 0.0f;
-    const float blend = 1.0f - std::exp(-2.5f * rawDt);
+    const float blend = 1.0f - std::exp(-tune.airBlendRate * rawDt);
     runtime.smoothedAirHeight = glm::mix(runtime.smoothedAirHeight, height, blend);
     const float hopSuppression = recoilHop ? ctx.heightAboveGround * 0.85f : 0.0f;
     const glm::vec3 anchor = ctx.playerPos - glm::vec3{0.0f, runtime.smoothedAirHeight * 0.38f + hopSuppression, 0.0f};
@@ -127,11 +137,11 @@ void updateManualCamera(float rawDt)
     runtime.smoothedMotionSpread = glm::mix(
         runtime.smoothedMotionSpread, std::clamp(ctx.planarSpeed / 12.0f, 0.0f, 1.0f), blend);
 
-    const float radius = 12.0f + runtime.smoothedMotionSpread;
-    glm::vec3 pivot = runtime.quarterAnchorPos + forward * 2.0f + glm::vec3{0.0f, 2.4f, 0.0f};
+    const float radius = tune.radius + tune.radiusSpread * runtime.smoothedMotionSpread;
+    glm::vec3 pivot = runtime.quarterAnchorPos + forward * 2.0f + glm::vec3{0.0f, tune.pivotHeight, 0.0f};
     // eyeY = pivotY - radius*sin(pitch); at -0.55 and radius 13 the rise is 6.80.
-    pivot.y = std::min(pivot.y, 7.2f + radius * orbit.y);
-    runtime.followEye = runtime.scene.boundFollowEye(pivot - orbit * radius + right * 0.6f, ctx.playerPos);
+    pivot.y = std::min(pivot.y, tune.maxEyeHeight + radius * orbit.y);
+    runtime.followEye = runtime.scene.boundFollowEye(pivot - orbit * radius + right * tune.sideOffset, ctx.playerPos);
     runtime.followEye.y = std::max(runtime.followEye.y, 1.25f);
     const glm::vec3 visualAnchor = ctx.playerPos + glm::vec3{0.0f, 2.05f, 0.0f};
     float probeArm = runtime.cameraArmLength;
@@ -432,6 +442,67 @@ void Application::OnCursorMoveEvent(float xPos, float yPos)
     g_Runtime.input.onCursorPos(xPos, yPos);
 }
 
+// Live editor bridge: applies editor commands and publishes telemetry 4 times per second.
+void serviceLiveEditor(float frameMs)
+{
+    auto& runtime = g_Runtime;
+    const float sceneScale = runtime.scene.timeScale() * game::liveTuning().sim.editorTimeScale;
+    runtime.liveLink.recordFrame(frameMs, runtime.frameTicks, runtime.livePaused ? 0.0f : sceneScale);
+    const double now = glfwGetTime();
+    if (!runtime.liveLink.poll(now))
+        return;
+
+    for (const game::json::Value& c : runtime.liveLink.takeCommands())
+    {
+        const std::string op = c.str("op");
+        if (op == "pause")
+            runtime.livePaused = true;
+        else if (op == "resume")
+            runtime.livePaused = false;
+        else if (op == "step")
+        {
+            runtime.livePaused = true;
+            runtime.liveStepRequested = true;
+        }
+        else if (op == "set_time_scale")
+            game::liveTuning().sim.editorTimeScale = std::clamp(static_cast<float>(c.num("value", 1.0)), 0.05f, 2.0f);
+        else if (op == "set_render_flag")
+        {
+            const std::string key = c.str("key");
+            const bool on = c.flag("value", true);
+            if (key == "wireframe")
+                runtime.liveWireframe = on;
+            else if (key == "particles")
+                runtime.liveParticles = on;
+            else if (key == "bloom" && runtime.bloom.Settings().enabled != on)
+                runtime.bloom.ToggleEnabled();
+            else if (key == "shadow" && render::MainLightShadow().Enabled() != on)
+                render::MainLightShadow().HandleKey(GLFW_KEY_F9, GLFW_PRESS);
+        }
+        else if (op == "set_debug_view")
+        {
+            runtime.liveDebugView = c.str("value", "none");
+            if (runtime.liveDebugView != "none")
+                runtime.liveLink.log("debug view '" + runtime.liveDebugView + "' needs renderer support (pending team review)");
+        }
+        else
+            runtime.liveLink.log("command not supported yet: " + op);
+    }
+
+    game::json::Value render = game::json::Value::object();
+    render["debug_view"] = runtime.liveDebugView;
+    render["wireframe"] = runtime.liveWireframe;
+    render["shadow"] = render::MainLightShadow().Enabled();
+    render["bloom"] = runtime.bloom.Settings().enabled;
+    render["particles"] = runtime.liveParticles;
+    render["culling"] = "none";
+    render["paused"] = runtime.livePaused;
+    game::json::Value counters = game::json::Value::object();
+    counters["entities"] = static_cast<double>(1 + runtime.scene.enemies().size());
+    counters["projectiles"] = static_cast<double>(runtime.scene.projectiles().size());
+    runtime.liveLink.publish(now, runtime.scene, render, game::json::Value::object(), counters);
+}
+
 void Application::Update()
 {
     const float clampedRawDt = std::clamp(deltaTime, 0.0f, 0.1f);
@@ -447,9 +518,16 @@ void Application::Update()
     }
     updateManualCamera(0.0f);
 
-    g_Runtime.timeManager.beginFrame(deltaTime, g_Runtime.scene.timeScale());
+    // Live editor: pause, single step and time scale act on the simulation clock only.
+    float simDelta = deltaTime * game::liveTuning().sim.editorTimeScale;
+    if (g_Runtime.livePaused)
+        simDelta = g_Runtime.liveStepRequested ? game::kFixedDt / std::max(g_Runtime.scene.timeScale(), 1e-3f) : 0.0f;
+    g_Runtime.liveStepRequested = false;
+    g_Runtime.frameTicks = 0;
+    g_Runtime.timeManager.beginFrame(simDelta, g_Runtime.scene.timeScale());
     while (g_Runtime.timeManager.consumeStep())
     {
+        ++g_Runtime.frameTicks;
         game::TickCommand cmd = g_Runtime.input.peekCommand();
         cmd.centralAim = true;
         const bool returningFromZoom = g_Runtime.cameraBlendPhase > 0.04f
@@ -508,6 +586,7 @@ void Application::Update()
 
     if (!m_Cameras.empty())
         presentArenaCamera(m_Cameras[0], renderAlpha, clampedRawDt);
+    serviceLiveEditor(deltaTime * 1000.0f);
 
     const auto& ts = g_Runtime.latestFrame.trickshot;
     const std::string_view outcomeLabel =
@@ -568,10 +647,15 @@ void Application::Render(const glm::mat4& viewMatrix, const glm::mat4& projectio
         });
 
     g_Runtime.skybox.draw(viewMatrix, projectionMatrix); // [render:skybox] Draw before other objects.
+    if (g_Runtime.liveWireframe)
+        glPolygonMode(GL_FRONT_AND_BACK, GL_LINE); // live editor wireframe view
     g_Runtime.previewRenderer.draw(g_Runtime.latestFrame, viewMatrix, projectionMatrix);
+    if (g_Runtime.liveWireframe)
+        glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
     if (g_Runtime.latestFrame.debugOverlay)
         g_Runtime.texturedDemo.Draw(viewMatrix, projectionMatrix); // [render:textured] multi-texture test cube
-    g_Runtime.particleFx.Draw(viewMatrix, projectionMatrix); // [render:particles] After opaque objects, depth write off.
+    if (g_Runtime.liveParticles)
+        g_Runtime.particleFx.Draw(viewMatrix, projectionMatrix); // [render:particles] After opaque objects, depth write off.
 
     // [render:bloom] All 3D drawing above this line, HUD below.
     if (cameraIdx == static_cast<int>(m_Cameras.size()) - 1)

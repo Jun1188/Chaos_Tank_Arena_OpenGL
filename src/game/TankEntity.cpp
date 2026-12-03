@@ -1,4 +1,5 @@
 ﻿#include "game/TankEntity.h"
+#include "game/LiveTuning.h"
 
 #include <algorithm>
 #include <cmath>
@@ -18,7 +19,7 @@ float smoothProgress(float t)
     return t * t * (3.0f - 2.0f * t);
 }
 
-constexpr float kMaxHullSpin = 6.0f;
+inline float maxHullSpin() { return liveTuning().flip.maxSpin; }
 
 // The relative quaternion keeps sub-milliradian gaps measurable in float.
 float rotationGap(const glm::quat& from, const glm::quat& to)
@@ -508,9 +509,9 @@ void TankEntity::applyContactImpulse(const glm::vec3& point, const glm::vec3& im
 bool TankEntity::updateDriveTiltLock()
 {
     const float upY = (curr_.bodyRot * glm::vec3{0.0f, 1.0f, 0.0f}).y;
-    if (upY <= 0.35f)
+    if (upY <= liveTuning().flip.lockUpY)
         driveTiltLocked_ = true;
-    else if (upY >= 0.70f && !groundRollActive_ && !recoilSettleActive_ && !hullAlignActive_)
+    else if (upY >= liveTuning().flip.unlockUpY && !groundRollActive_ && !recoilSettleActive_ && !hullAlignActive_)
         driveTiltLocked_ = false;
     return driveTiltLocked_;
 }
@@ -534,7 +535,7 @@ void TankEntity::applyDrive(
     const float previousBottomY = previousPos.y - minBodyYAboveSurface(curr_.bodyRot, spec_);
 
     const float boostTarget = boostActive ? 1.0f : 0.0f;
-    boostBlend_ += (boostTarget - boostBlend_) * (1.0f - std::exp(-(boostActive ? 7.0f : 5.0f) * dt));
+    boostBlend_ += (boostTarget - boostBlend_) * (1.0f - std::exp(-(boostActive ? liveTuning().motion.boostInRate : liveTuning().motion.boostOutRate) * dt));
     const float effectiveMoveSpeed = spec_.moveSpeed * glm::mix(1.0f, spec_.boostSpeedMultiplier, boostBlend_);
 
     // AI uses the hull home basis. Player movement follows the live mouse direction.
@@ -568,11 +569,11 @@ void TankEntity::applyDrive(
     }
 
     const bool manualAlignment = hullAlignActive_;
-    const float rotationBudget = kMaxHullSpin * dt;
+    const float rotationBudget = maxHullSpin() * dt;
     if (manualAlignment)
     {
         hullAlignElapsed_ += dt;
-        const float u = std::min(hullAlignElapsed_ / hullAlignDuration_, 1.0f);
+        const float u = std::min(hullAlignElapsed_ / std::max(liveTuning().flip.alignDuration, 1e-4f), 1.0f);
         const float weight = smoothProgress(u);
         const glm::quat end = buildBodyRotation(hullAlignTargetYaw_, 0.0f);
         const glm::quat goal = glm::normalize(glm::slerp(hullAlignStartRot_, end, weight));
@@ -584,8 +585,8 @@ void TankEntity::applyDrive(
     }
 
     const float spin = glm::length(curr_.angularVel);
-    if (spin > kMaxHullSpin)
-        curr_.angularVel *= kMaxHullSpin / spin;
+    if (spin > maxHullSpin())
+        curr_.angularVel *= maxHullSpin() / spin;
 
     if (!curr_.airborne)
     {
@@ -655,7 +656,7 @@ void TankEntity::applyDrive(
             const float targetPitch = finalOnRamp
                 ? (ramp->slopePitchRad() * glm::dot(forwardXZ, glm::vec3{0.0f, 0.0f, -1.0f}))
                 : dashLean;
-            curr_.bodyPitch += (targetPitch - curr_.bodyPitch) * (1.0f - std::exp(-7.0f * dt));
+            curr_.bodyPitch += (targetPitch - curr_.bodyPitch) * (1.0f - std::exp(-liveTuning().motion.pitchRate * dt));
             const glm::quat targetRot = buildBodyRotation(curr_.bodyYaw, curr_.bodyPitch);
 
             if (!manualAlignment && groundRollActive_)
@@ -680,7 +681,7 @@ void TankEntity::applyDrive(
             {
                 // Follow the landing curve within the same angular speed limit as free rotation.
                 recoilSettleElapsed_ += dt;
-                const float u = std::clamp(recoilSettleElapsed_ / std::max(recoilSettleDuration_, 1e-4f), 0.0f, 1.0f);
+                const float u = std::clamp(recoilSettleElapsed_ / std::max(liveTuning().flip.settleDuration, 1e-4f), 0.0f, 1.0f);
                 const glm::quat goal = glm::normalize(glm::slerp(recoilStartRot_, targetRot, smoothProgress(u)));
                 curr_.bodyRot = limitedSlerp(curr_.bodyRot, goal, 1.0f, rotationBudget);
                 if (u >= 1.0f && rotationGap(curr_.bodyRot, targetRot) < 0.001f)
@@ -691,7 +692,7 @@ void TankEntity::applyDrive(
             else if (!manualAlignment)
             {
                 curr_.angularVel = glm::vec3{0.0f};
-                curr_.bodyRot = limitedSlerp(curr_.bodyRot, targetRot, 1.0f - std::exp(-8.0f * dt), rotationBudget);
+                curr_.bodyRot = limitedSlerp(curr_.bodyRot, targetRot, 1.0f - std::exp(-liveTuning().motion.hullFollowRate * dt), rotationBudget);
             }
 
             const float minClearance = minBodyYAboveSurface(curr_.bodyRot, spec_);
@@ -769,8 +770,8 @@ void TankEntity::applyDrive(
 
         const float descent = 1.0f - std::clamp(heightNow / landingStartHeight_, 0.0f, 1.0f);
         landingAlignment_ = std::max(landingAlignment_, smoothProgress(descent));
-        const float blend = 1.0f - std::exp(-3.0f * landingAlignment_ * dt);
-        curr_.angularVel *= std::exp(-4.0f * landingAlignment_ * dt);
+        const float blend = 1.0f - std::exp(-liveTuning().flip.descentRate * landingAlignment_ * dt);
+        curr_.angularVel *= std::exp(-liveTuning().flip.descentDamping * landingAlignment_ * dt);
 
         const glm::vec3 yawFwd{-std::sin(curr_.bodyYaw), 0.0f, -std::cos(curr_.bodyYaw)};
         const float landingSlopePitch = ramp && ramp->containsXZ(curr_.bodyPos.x, curr_.bodyPos.z)
@@ -778,7 +779,7 @@ void TankEntity::applyDrive(
             : 0.0f;
         const glm::quat uprightRot = buildBodyRotation(curr_.bodyYaw, landingSlopePitch);
         curr_.bodyRot = limitedSlerp(curr_.bodyRot, uprightRot, blend,
-            std::min(2.5f * dt, rotationBudget - freeRotation));
+            std::min(liveTuning().flip.descentMaxRate * dt, rotationBudget - freeRotation));
     }
 
     const float landingY = surfaceBelow + minBodyYAboveSurface(curr_.bodyRot, spec_);

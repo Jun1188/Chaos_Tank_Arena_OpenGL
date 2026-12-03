@@ -1,4 +1,5 @@
 ﻿#include "game/ArenaScene.h"
+#include "game/LiveTuning.h"
 #include "game/ArenaMap.h"
 
 #include <algorithm>
@@ -688,7 +689,7 @@ glm::vec3 ArenaScene::fitCamera(
         armLength = safeDistance;
     else if (safeDistance == length || safeDistance - armLength > 0.20f)
     {
-        const float recovery = glm::mix(6.0f, 2.2f, wideWeight);
+        const float recovery = glm::mix(liveTuning().camera.zoomArmReturnRate, liveTuning().camera.armReturnRate, wideWeight);
         armLength = glm::mix(armLength, safeDistance, 1.0f - std::exp(-recovery * dt));
     }
     return pivot + travel * (armLength / length);
