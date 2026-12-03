@@ -509,6 +509,7 @@ void ArenaScene::reset(shared::MatchOutcome initialOutcome)
     player_.aimAt(worldAimPoint_, true);
     totalTargetHits_ = 0;
     playerDriveInput_ = 0.0f;
+    ++stateRevision_;
     matchOutcome_ = initialOutcome;
     displayedColliders_ = gatherColliders(false, 0.0f);
 
@@ -528,6 +529,7 @@ void ArenaScene::updateRealTime(
     bool lmbHeld,
     float mainCamFovDeg)
 {
+    ++stateRevision_;
     const float clampedDt = std::clamp(rawDt, 0.0f, 0.1f);
     for (ExplosionBurst& burst : explosionBursts_)
         burst.elapsed += clampedDt * trickshot_.timeScale();
@@ -620,29 +622,35 @@ glm::vec3 ArenaScene::fitCamera(
         return point;
     };
 
-    std::vector<OBB> blockers = walls_;
-    const TankPose playerPose = player_.evaluatePose();
-    blockers.push_back(playerPose.bodyOBB);
-    blockers.push_back(playerPose.turretOBB);
-    for (const auto& ramp : ramps_)
+    // Camera blockers only change with scene state; reuse them across the several fits per frame.
+    if (cameraBlockersRevision_ != stateRevision_)
     {
-        blockers.push_back(ramp.deck);
-        blockers.push_back(ramp.support);
+        cameraBlockers_ = walls_;
+        const TankPose playerPose = player_.evaluatePose();
+        cameraBlockers_.push_back(playerPose.bodyOBB);
+        cameraBlockers_.push_back(playerPose.turretOBB);
+        for (const auto& ramp : ramps_)
+        {
+            cameraBlockers_.push_back(ramp.deck);
+            cameraBlockers_.push_back(ramp.support);
+        }
+        cameraBlockers_.push_back(barricade_.toOBB());
+        for (const Drum& drum : drums_)
+            if (drum.solid()) cameraBlockers_.push_back(drum.box);
+        for (const EnemyEntity& enemy : enemies_)
+        {
+            if (!enemy.tank.alive())
+                continue;
+            const auto pose = enemy.tank.evaluatePose();
+            cameraBlockers_.push_back(pose.bodyOBB);
+            cameraBlockers_.push_back(pose.turretOBB);
+            cameraBlockers_.push_back(pose.barrelOBB);
+        }
+        for (auto& box : cameraBlockers_)
+            box.halfExtents += glm::vec3{radius};
+        cameraBlockersRevision_ = stateRevision_;
     }
-    blockers.push_back(barricade_.toOBB());
-    for (const Drum& drum : drums_)
-        if (drum.solid()) blockers.push_back(drum.box);
-    for (const EnemyEntity& enemy : enemies_)
-    {
-        if (!enemy.tank.alive())
-            continue;
-        const auto pose = enemy.tank.evaluatePose();
-        blockers.push_back(pose.bodyOBB);
-        blockers.push_back(pose.turretOBB);
-        blockers.push_back(pose.barrelOBB);
-    }
-    for (auto& box : blockers)
-        box.halfExtents += glm::vec3{radius};
+    const std::vector<OBB>& blockers = cameraBlockers_;
 
     const auto blocked = [&](const glm::vec3& point) {
         return std::any_of(blockers.begin(), blockers.end(), [&](const OBB& box) {
@@ -810,6 +818,7 @@ void ArenaScene::queueZoomPick(const PresentedView& view)
 
 bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedView& view)
 {
+    ++stateRevision_;
     const bool canStart = cmd.startRequested && matchOutcome_ != shared::MatchOutcome::Playing;
     const bool canRestart = cmd.restartRequested && matchOutcome_ != shared::MatchOutcome::Title;
     if (canStart || canRestart)
@@ -1483,6 +1492,9 @@ void ArenaScene::stepProjectiles(float dt)
     if (projectiles_.empty())
         return;
 
+    // A miss changes nothing, so the collider list is rebuilt only after a projectile hits something.
+    std::vector<TraceCollider> colliders{};
+    bool collidersStale = true;
     for (Projectile& proj : projectiles_)
     {
         if (proj.pendingRemoval)
@@ -1492,8 +1504,14 @@ void ArenaScene::stepProjectiles(float dt)
         const float stepDt = std::min(dt, proj.remainingLife);
         const glm::vec3 nextPos = proj.pos + proj.velocity * stepDt;
 
-        const auto colliders = gatherColliders(false, 1.0f);
+        if (collidersStale)
+        {
+            colliders = gatherColliders(false, 1.0f);
+            collidersStale = false;
+        }
         const SegmentHit contact = Physics::traceSegment(proj.pos, nextPos, colliders, proj.ownerId);
+        if (contact.hit)
+            collidersStale = true;
         if (contact.hit && contact.part == PartKind::Prop &&
             contact.entityId != kInvalidEntityId && contact.entityId != barricade_.id)
         {

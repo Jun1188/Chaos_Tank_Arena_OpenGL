@@ -124,7 +124,7 @@ public:
         float mainCamFovDeg);
     void queueZoomPick(const PresentedView& view);
     bool fixedUpdate(float dt, const TickCommand& cmd, const PresentedView& view);
-    void adjustZoomAim(const glm::vec2& mouseDelta) { trickshot_.adjustZoomAim(mouseDelta); }
+    void adjustZoomAim(const glm::vec2& mouseDelta) { trickshot_.adjustZoomAim(mouseDelta); ++stateRevision_; }
     PreviewFrame buildFrame(float alpha);
 
     const TankEntity& player() const { return player_; }
@@ -216,6 +216,10 @@ private:
     shared::MatchOutcome matchOutcome_{shared::MatchOutcome::Playing};
     bool debugOverlay_{false};
     float playerDriveInput_{0.0f};
+    // Bumped whenever scene state may change outside const queries; keys the camera blocker cache.
+    std::uint64_t stateRevision_{0};
+    mutable std::vector<OBB> cameraBlockers_{};
+    mutable std::uint64_t cameraBlockersRevision_{~std::uint64_t{0}};
     friend void runCp04UnitChecks();
     friend void runCp05UnitChecks();
 };
