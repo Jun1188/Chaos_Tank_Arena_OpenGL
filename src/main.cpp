@@ -164,6 +164,19 @@ void updateManualCamera(float rawDt)
         runtime.mainCamPos, runtime.mainCamPos + aim * 22.0f, visualAnchor);
 }
 
+// Shake budget: only moments that change the player's situation shake the view (getting hit,
+// a nearby blast, an explosion jump, a hard landing). Routine actions such as firing get a lens
+// kick at most, so the frame stays steady while driving and shooting.
+float blastShakeFor(const glm::vec3& blast, const glm::vec3& player)
+{
+    constexpr float kReach = 11.0f;
+    const float distance = glm::distance(blast, player);
+    if (distance >= kReach)
+        return 0.0f;
+    const float falloff = 1.0f - distance / kReach;
+    return 0.55f * falloff * falloff;
+}
+
 // Fixed ticks own burst creation. Drawing another camera only reads the resulting pools.
 void updateFrameEffects(float rawDt)
 {
@@ -181,23 +194,26 @@ void updateFrameEffects(float rawDt)
             kind = render::FxKind::MuzzleFlash;
             runtime.dynamicLights.SpawnMuzzleFlash(event.position);
             if (event.sourceId == runtime.scene.player().id())
-                runtime.cameraShake.impulse(0.30f, 0.55f);
+                runtime.cameraShake.impulse(0.0f, 0.35f); // lens kick only: firing is routine
             break;
         case shared::FXKind::Takeoff:
-            runtime.cameraShake.impulse(0.10f * event.scale, 0.18f);
+            runtime.cameraShake.impulse(0.22f * event.scale, 0.30f);
             [[fallthrough]];
         case shared::FXKind::HitTank:
-            if (event.targetId == runtime.scene.player().id())
-                runtime.cameraShake.impulse(0.40f, 0.45f);
+            if (event.kind == shared::FXKind::HitTank && event.targetId == runtime.scene.player().id())
+                runtime.cameraShake.impulse(0.60f, 0.55f); // the big one: the player got hit
             [[fallthrough]];
         case shared::FXKind::Explosion:
+            if (event.kind == shared::FXKind::Explosion)
+                runtime.cameraShake.impulse(blastShakeFor(event.position, runtime.latestFrame.playerPos), 0.0f);
             kind = render::FxKind::Explosion;
             runtime.dynamicLights.SpawnExplosion(event.position);
             break;
         case shared::FXKind::Landing:
             kind = render::FxKind::Dust;
+            // Landing events are only emitted for hard slams (descent > 7.5 m/s).
             if (event.sourceId == runtime.scene.player().id())
-                runtime.cameraShake.impulse(0.07f, 0.12f);
+                runtime.cameraShake.impulse(0.25f, 0.20f);
             break;
         case shared::FXKind::Impact: break;
         }
@@ -291,14 +307,15 @@ void presentArenaCamera(Camera& camera, float renderAlpha, float dt)
 
     // Impulses are view-space offsets. They never feed the follow pivot or game aim.
     const glm::vec2 shake = runtime.cameraShake.sample();
-    const glm::quat angularShake = glm::angleAxis(0.0055f * shake.x, glm::vec3{0, 1, 0})
-        * glm::angleAxis(0.0065f * shake.y, glm::vec3{1, 0, 0})
-        * glm::angleAxis(0.0030f * shake.x, glm::vec3{0, 0, 1});
+    // Shake fires only at key moments, so each one may read clearly (low-frequency, quick decay).
+    const glm::quat angularShake = glm::angleAxis(0.0085f * shake.x, glm::vec3{0, 1, 0})
+        * glm::angleAxis(0.0095f * shake.y, glm::vec3{1, 0, 0})
+        * glm::angleAxis(0.0040f * shake.x, glm::vec3{0, 0, 1});
     pose.rotation = glm::normalize(baseRotation * angularShake);
     pose.position = safeEye;
     if (glm::dot(shake, shake) > 1e-6f)
     {
-        const glm::vec3 offset = baseRotation * glm::vec3{0.045f * shake.x, 0.055f * shake.y, 0.0f};
+        const glm::vec3 offset = baseRotation * glm::vec3{0.07f * shake.x, 0.08f * shake.y, 0.0f};
         float shakeArm = -1.0f;
         pose.position = runtime.scene.fitCamera(safeEye, safeEye + offset, shakeArm, 0.0f);
     }
