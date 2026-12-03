@@ -399,7 +399,7 @@ void SandTankModel::draw(const game::TankPose& pose, const glm::vec3& tint,
 
 void SandTankModel::drawStatic(const glm::mat4& worldMatrix, const glm::vec3& tint,
     const glm::mat4& view, const glm::mat4& projection,
-    float alpha)
+    float alpha, float redOverlayAlpha)
 {
     if (!ready())
         return;
@@ -416,6 +416,9 @@ void SandTankModel::drawStatic(const glm::mat4& worldMatrix, const glm::vec3& ti
         glUniform1f(alphaLocation, alpha);
     if (baseMapLocation >= 0)
         glUniform1i(baseMapLocation, 0);
+    const int redLocation = glGetUniformLocation(program_, "redOverlayAlpha");
+    if (redLocation >= 0)
+        glUniform1f(redLocation, redOverlayAlpha);
 
     glActiveTexture(GL_TEXTURE0);
     for (std::size_t i = 0; i < nodes_.size(); ++i)

@@ -43,6 +43,21 @@ glm::mat4 unitCubeFromProp(const glm::vec3& dims)
     return glm::scale(glm::mat4{1.0f}, 1.0f / dims) * glm::translate(glm::mat4{1.0f}, glm::vec3{0.0f, -0.5f * dims.y, 0.0f});
 }
 
+// Maps a center-pivoted Meshy prop (size `dims` after its root node) onto the unit cube.
+glm::mat4 unitCubeFromCenteredProp(const glm::vec3& dims)
+{
+    return glm::scale(glm::mat4{1.0f}, 1.0f / dims);
+}
+
+// Places the bottom-center heavy hover mesh at the bottom of bodyOBB while following turret aim yaw.
+glm::mat4 heavyHoverWorld(const shared::TankPose& pose)
+{
+    glm::mat4 world = pose.turretWorld;
+    const glm::vec3 bottomCenter = pose.bodyOBB.center - pose.bodyOBB.axes[1] * pose.bodyOBB.halfExtents.y;
+    world[3] = glm::vec4{bottomCenter, 1.0f};
+    return world;
+}
+
 bool isWallKind(shared::BoxModelKind kind)
 {
     return kind == shared::BoxModelKind::WallFort || kind == shared::BoxModelKind::WallCover;
@@ -148,6 +163,14 @@ bool PreviewRenderer::init()
     loadProp(rampModel_, "assets/props/ramp-desert.glb", rotateY90 * unitCubeFromProp({1.0f, 0.34f, 0.514f}));
     // Chevron points +Z in the file; the lane marks point -Z.
     loadProp(laneMarkerModel_, "assets/props/lane-marker-chevron.glb", rotateY180 * unitCubeFromProp({0.833f, 0.153f, 1.0f}));
+    loadProp(debrisWoodModel_, "assets/props/debris-wood.glb", unitCubeFromCenteredProp({1.0f, 0.191f, 0.35f}));
+    loadProp(debrisConcreteModel_, "assets/props/debris-concrete.glb", unitCubeFromCenteredProp({1.0f, 0.706f, 0.824f}));
+    loadProp(debrisMetalModel_, "assets/props/debris-metal.glb", unitCubeFromCenteredProp({1.0f, 1.0f, 0.153f}));
+    // Medium hover enemy: barrel points -X; rotate -90 deg around Y to match -Z forward and scale to HoverEnemy footprint.
+    constexpr float kHeavyHoverScale = 3.4f;
+    const glm::mat4 rotateYNeg90 = glm::rotate(glm::mat4{1.0f}, -glm::half_pi<float>(), glm::vec3{0.0f, 1.0f, 0.0f});
+    loadProp(hoverEnemyHeavyModel_, "assets/props/hover-enemy-heavy.glb",
+        rotateYNeg90 * glm::scale(glm::mat4{1.0f}, glm::vec3{kHeavyHoverScale}));
 
     glGenVertexArrays(1, &lineVao_);
     glGenBuffers(1, &lineVbo_);
@@ -184,6 +207,9 @@ SandTankModel* PreviewRenderer::propModelFor(shared::BoxModelKind kind) const
     case shared::BoxModelKind::Barricade: return ready(barricadeModel_);
     case shared::BoxModelKind::Ramp: return ready(rampModel_);
     case shared::BoxModelKind::LaneMarker: return ready(laneMarkerModel_);
+    case shared::BoxModelKind::DebrisWood: return ready(debrisWoodModel_);
+    case shared::BoxModelKind::DebrisConcrete: return ready(debrisConcreteModel_);
+    case shared::BoxModelKind::DebrisMetal: return ready(debrisMetalModel_);
     default: return nullptr;
     }
 }
@@ -255,11 +281,14 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
     const float ghostAlpha = glm::mix(1.0f, 0.14f, glm::clamp(frame.zoomAlphaFade, 0.0f, 1.0f));
     const bool tankGlbReady = (tankModel_ && tankModel_->ready());
     const bool hoverGlbReady = (hoverEnemyModel_ && hoverEnemyModel_->ready());
+    const bool hoverHeavyGlbReady = (hoverEnemyHeavyModel_ && hoverEnemyHeavyModel_->ready());
     const bool projectileGlbReady = (projectileModel_ && projectileModel_->ready());
     auto& meshes = cubeModel_->Meshes();
 
     const auto resolveRigModel = [&](const game::PreviewTankItem& tank) -> SandTankModel*
     {
+        if (tank.modelKind == shared::TankModelKind::HoverEnemyHeavy && hoverHeavyGlbReady)
+            return hoverEnemyHeavyModel_.get();
         if (tank.modelKind == shared::TankModelKind::HoverEnemy && hoverGlbReady)
             return hoverEnemyModel_.get();
         if (tankGlbReady)
@@ -307,8 +336,9 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
         return !tank.isZoomTarget && occludesTarget(tank.pose.bodyOBB);
     };
     const auto isReplacedByModel = [&](const game::PreviewBoxItem& box) {
-        const bool hasTankRig = tankGlbReady ||
-            (hoverGlbReady && box.fallbackTankKind == shared::TankModelKind::HoverEnemy);
+        const bool hasTankRig = tankGlbReady
+            || (hoverGlbReady && box.fallbackTankKind == shared::TankModelKind::HoverEnemy)
+            || (hoverHeavyGlbReady && box.fallbackTankKind == shared::TankModelKind::HoverEnemyHeavy);
         return (box.tankFallback && hasTankRig)
             || (box.modelKind == shared::BoxModelKind::ProjectileFallback && projectileGlbReady)
             || hiddenWithoutModel(box);
@@ -323,6 +353,12 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
         SandTankModel* rig = resolveRigModel(tank);
         if (!rig)
             continue;
+        if (rig == hoverEnemyHeavyModel_.get())
+        {
+            if (!hullOccludes(tank))
+                rig->drawStatic(heavyHoverWorld(tank.pose), tank.tint, view, projection, 1.0f, tank.redOverlayAlpha);
+            continue;
+        }
         const auto filter = hullOccludes(tank) ? TankRenderFilter::UpperOnly : TankRenderFilter::All;
         rig->draw(tank.pose, tank.tint, view, projection, 1.0f, filter, tank.redOverlayAlpha);
     }
@@ -444,8 +480,13 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
             if (ghost.tank)
             {
                 const auto& tank = *ghost.tank;
-                resolveRigModel(tank)->draw(tank.pose, tank.tint, view, projection,
-                    ghostAlpha, TankRenderFilter::HullOnly, tank.redOverlayAlpha);
+                SandTankModel* rig = resolveRigModel(tank);
+                if (rig == hoverEnemyHeavyModel_.get())
+                    rig->drawStatic(heavyHoverWorld(tank.pose), tank.tint, view, projection,
+                        ghostAlpha, tank.redOverlayAlpha);
+                else
+                    rig->draw(tank.pose, tank.tint, view, projection,
+                        ghostAlpha, TankRenderFilter::HullOnly, tank.redOverlayAlpha);
             }
             else if (drawPropItem(*ghost.box, view, projection, ghostAlpha))
                 continue;
@@ -497,11 +538,14 @@ void PreviewRenderer::drawShadowCasters(const game::PreviewFrame& frame, const g
 
     const bool tankGlbReady = (tankModel_ && tankModel_->ready());
     const bool hoverGlbReady = (hoverEnemyModel_ && hoverEnemyModel_->ready());
+    const bool hoverHeavyGlbReady = (hoverEnemyHeavyModel_ && hoverEnemyHeavyModel_->ready());
     const bool projectileGlbReady = (projectileModel_ && projectileModel_->ready());
 
     for (const game::PreviewTankItem& tank : frame.tanks)
     {
-        if (tank.modelKind == shared::TankModelKind::HoverEnemy && hoverGlbReady)
+        if (tank.modelKind == shared::TankModelKind::HoverEnemyHeavy && hoverHeavyGlbReady)
+            hoverEnemyHeavyModel_->drawStatic(heavyHoverWorld(tank.pose), tank.tint, lightView, lightProjection, 1.0f);
+        else if (tank.modelKind == shared::TankModelKind::HoverEnemy && hoverGlbReady)
             hoverEnemyModel_->draw(tank.pose, tank.tint, lightView, lightProjection, 1.0f, TankRenderFilter::All);
         else if (tankGlbReady)
             tankModel_->draw(tank.pose, tank.tint, lightView, lightProjection, 1.0f, TankRenderFilter::All);
@@ -525,8 +569,9 @@ void PreviewRenderer::drawShadowCasters(const game::PreviewFrame& frame, const g
     shader_->SetUniform("projection", lightProjection);
     for (const game::PreviewBoxItem& box : frame.boxes)
     {
-        const bool tankRigReady = tankGlbReady ||
-            (hoverGlbReady && box.fallbackTankKind == shared::TankModelKind::HoverEnemy);
+        const bool tankRigReady = tankGlbReady
+            || (hoverGlbReady && box.fallbackTankKind == shared::TankModelKind::HoverEnemy)
+            || (hoverHeavyGlbReady && box.fallbackTankKind == shared::TankModelKind::HoverEnemyHeavy);
         if (box.wireframe || (box.tankFallback && tankRigReady))
             continue;
         if (propModelFor(box.modelKind) ||
@@ -556,6 +601,9 @@ void PreviewRenderer::shutdown()
         glDeleteVertexArrays(1, &lineVao_);
         lineVao_ = 0;
     }
+    debrisMetalModel_.reset();
+    debrisConcreteModel_.reset();
+    debrisWoodModel_.reset();
     laneMarkerModel_.reset();
     rampModel_.reset();
     barricadeModel_.reset();
@@ -564,6 +612,7 @@ void PreviewRenderer::shutdown()
     projectileModel_.reset();
     barrelDamagedModel_.reset();
     barrelIntactModel_.reset();
+    hoverEnemyHeavyModel_.reset();
     hoverEnemyModel_.reset();
     tankModel_.reset();
     cubeModel_.reset();

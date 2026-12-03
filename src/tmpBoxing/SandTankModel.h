@@ -41,7 +41,7 @@ public:
         float alpha = 1.0f, TankRenderFilter filter = TankRenderFilter::All, float redOverlayAlpha = 0.0f);
     void drawStatic(const glm::mat4& worldMatrix, const glm::vec3& tint,
         const glm::mat4& view, const glm::mat4& projection,
-        float alpha = 1.0f);
+        float alpha = 1.0f, float redOverlayAlpha = 0.0f);
 
 private:
     enum class RigMode : std::uint8_t

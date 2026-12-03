@@ -77,6 +77,7 @@ enum class TankModelKind : std::uint8_t
 {
     SandTank = 0,
     HoverEnemy,
+    HoverEnemyHeavy,
 };
 
 enum class BoxModelKind : std::uint8_t
@@ -92,6 +93,9 @@ enum class BoxModelKind : std::uint8_t
     Ramp,       // drawn only when the ramp model loaded; footprint includes the back slope
     RampPart,   // deck/support boxes: fallback shown only when the ramp model is missing
     LaneMarker, // flat chevron decal, points -Z
+    DebrisWood,
+    DebrisConcrete,
+    DebrisMetal,
 };
 
 struct PreviewBoxItem

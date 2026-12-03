@@ -569,6 +569,7 @@ void ArenaScene::reset(shared::MatchOutcome initialOutcome)
     effects_.clear();
     frameHits_.clear();
     explosionBursts_.clear();
+    debris_.clear();
     trickshot_.reset();
     queuedZoomPick_.reset();
     hoveredEnemyId_ = kInvalidEntityId;
@@ -1205,6 +1206,7 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
 
     updateDrums(dt);
     stepProjectiles(dt);
+    stepDebris(dt);
 
     if (hoveredEnemyId_ != kInvalidEntityId && findAliveEnemy(hoveredEnemyId_) == nullptr)
         hoveredEnemyId_ = kInvalidEntityId;
@@ -1443,6 +1445,98 @@ void ArenaScene::explodeDrum(Drum& drum)
     for (auto& nearby : drums_)
         if (glm::distance(center, nearby.box.center) < 5.0f)
             primeDrum(nearby);
+
+    constexpr std::size_t kMaxDebrisPieces = 48;
+    std::uniform_int_distribution<int> countDist(6, 8);
+    std::uniform_int_distribution<int> kindDist(0, 9);
+    std::uniform_real_distribution<float> angleDist(0.0f, glm::two_pi<float>());
+    std::uniform_real_distribution<float> horizDist(4.0f, 9.0f);
+    std::uniform_real_distribution<float> upDist(5.0f, 10.0f);
+    std::uniform_real_distribution<float> spinDist(-9.0f, 9.0f);
+    std::uniform_real_distribution<float> sizeDist(0.35f, 0.70f);
+    std::uniform_real_distribution<float> offsetDist(-0.18f, 0.18f);
+    std::uniform_real_distribution<float> rotAxisDist(-1.0f, 1.0f);
+    const int spawnCount = countDist(rng_);
+    for (int i = 0; i < spawnCount; ++i)
+    {
+        const int pick = kindDist(rng_);
+        const shared::BoxModelKind kind = (pick < 4) ? shared::BoxModelKind::DebrisWood
+            : (pick < 8 ? shared::BoxModelKind::DebrisMetal : shared::BoxModelKind::DebrisConcrete);
+        const glm::vec3 aspect = (kind == shared::BoxModelKind::DebrisWood) ? glm::vec3{1.0f, 0.191f, 0.35f}
+            : (kind == shared::BoxModelKind::DebrisConcrete ? glm::vec3{1.0f, 0.706f, 0.824f}
+                                                            : glm::vec3{1.0f, 1.0f, 0.153f});
+        const float yaw = angleDist(rng_);
+        const float horiz = horizDist(rng_);
+        glm::vec3 axis{rotAxisDist(rng_), rotAxisDist(rng_), rotAxisDist(rng_)};
+        const float axisLen = glm::length(axis);
+        axis = (axisLen > 1e-4f) ? (axis / axisLen) : glm::vec3{0.0f, 1.0f, 0.0f};
+        const glm::quat initialRot = glm::normalize(glm::angleAxis(angleDist(rng_), axis));
+        const glm::vec3 spawnPos = center + glm::vec3{offsetDist(rng_), offsetDist(rng_), offsetDist(rng_)};
+        if (debris_.size() >= kMaxDebrisPieces)
+            debris_.erase(debris_.begin());
+        debris_.push_back({
+            spawnPos,
+            spawnPos,
+            initialRot,
+            initialRot,
+            glm::vec3{std::cos(yaw) * horiz, upDist(rng_), std::sin(yaw) * horiz},
+            glm::vec3{spinDist(rng_), spinDist(rng_), spinDist(rng_)},
+            aspect * sizeDist(rng_),
+            kind,
+            0.0f,
+            3.5f});
+    }
+}
+
+void ArenaScene::stepDebris(float dt)
+{
+    constexpr float kGravity = 15.5f;
+    constexpr float kRestitution = 0.3f;
+    for (DebrisPiece& piece : debris_)
+    {
+        piece.prevPos = piece.pos;
+        piece.prevRot = piece.rot;
+        piece.age += dt;
+
+        piece.velocity.y -= kGravity * dt;
+        piece.pos += piece.velocity * dt;
+
+        const float angSpeed = glm::length(piece.angularVel);
+        if (angSpeed > 1e-4f)
+        {
+            const glm::quat stepRot = glm::angleAxis(angSpeed * dt, piece.angularVel / angSpeed);
+            piece.rot = glm::normalize(piece.rot * stepRot);
+            piece.angularVel *= std::exp(-0.9f * dt);
+        }
+
+        const glm::mat3 axes = glm::mat3_cast(piece.rot);
+        const glm::vec3 half = piece.size * 0.5f;
+        const float supportHeight =
+            std::abs(axes[0].y) * half.x +
+            std::abs(axes[1].y) * half.y +
+            std::abs(axes[2].y) * half.z;
+        const float groundY = surfaceHeight(piece.pos) + supportHeight;
+        if (piece.pos.y <= groundY)
+        {
+            piece.pos.y = groundY;
+            if (piece.velocity.y < -1.2f)
+            {
+                piece.velocity.y = -piece.velocity.y * kRestitution;
+                piece.velocity.x *= 0.65f;
+                piece.velocity.z *= 0.65f;
+                piece.angularVel *= 0.65f;
+            }
+            else
+            {
+                piece.velocity.y = 0.0f;
+                const float drag = std::exp(-7.5f * dt);
+                piece.velocity.x *= drag;
+                piece.velocity.z *= drag;
+                piece.angularVel *= drag;
+            }
+        }
+    }
+    std::erase_if(debris_, [](const DebrisPiece& p) { return p.age >= p.lifetime; });
 }
 
 void ArenaScene::resolveArenaContacts()
@@ -1884,8 +1978,12 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
         glm::vec3{1.0f},
         shared::TankModelKind::SandTank);
 
-    for (const EnemyEntity& enemy : enemies_)
+    for (std::size_t enemyIndex = 0; enemyIndex < enemies_.size(); ++enemyIndex)
     {
+        const EnemyEntity& enemy = enemies_[enemyIndex];
+        const shared::TankModelKind enemyModelKind = (enemyIndex % 2 == 1)
+            ? shared::TankModelKind::HoverEnemyHeavy
+            : shared::TankModelKind::HoverEnemy;
         const float hpRatio = (enemy.tank.maxHp() > 0)
             ? static_cast<float>(enemy.tank.hp()) / static_cast<float>(enemy.tank.maxHp())
             : 0.0f;
@@ -1907,7 +2005,7 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
             isSelected,
             isSelected,
             enemyModelTint,
-            shared::TankModelKind::HoverEnemy);
+            enemyModelKind);
         const float highlight = std::max(isSelected ? 0.18f : 0.0f, 0.38f * enemy.hitFlashRemaining / 0.22f);
         frame.tanks.back().redOverlayAlpha = highlight;
         if (highlight > 0.0f)
@@ -1942,6 +2040,34 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
     }
 
     const float t = std::clamp(alpha, 0.0f, 1.0f);
+    for (const DebrisPiece& piece : debris_)
+    {
+        const float remaining = piece.lifetime - piece.age;
+        const float shrink = std::clamp(remaining / 0.5f, 0.0f, 1.0f);
+        if (shrink <= 0.01f)
+            continue;
+        const glm::vec3 renderPos = glm::mix(piece.prevPos, piece.pos, t);
+        const glm::quat renderRot = glm::normalize(glm::slerp(piece.prevRot, piece.rot, t));
+        const glm::vec3 scaledSize = piece.size * shrink;
+        const glm::mat4 world =
+            glm::translate(glm::mat4{1.0f}, renderPos) *
+            glm::mat4_cast(renderRot) *
+            glm::scale(glm::mat4{1.0f}, scaledSize);
+        const glm::vec3 fallbackColor =
+            piece.kind == shared::BoxModelKind::DebrisWood ? glm::vec3{0.58f, 0.38f, 0.22f} :
+            piece.kind == shared::BoxModelKind::DebrisConcrete ? glm::vec3{0.62f, 0.60f, 0.57f} :
+            glm::vec3{0.40f, 0.44f, 0.48f};
+        frame.boxes.push_back({
+            world,
+            fallbackColor,
+            false,
+            false,
+            true,
+            renderPos,
+            glm::length(scaledSize) * 0.5f,
+            piece.kind});
+    }
+
     for (const Projectile& proj : projectiles_)
     {
         const glm::vec3 renderPos = glm::mix(proj.prevPos, proj.pos, t);

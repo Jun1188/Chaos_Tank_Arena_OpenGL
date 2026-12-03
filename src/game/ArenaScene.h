@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <optional>
+#include <random>
 #include <string>
 #include <string_view>
 #include <cstdint>
@@ -221,6 +222,7 @@ private:
     void primeDrum(Drum& drum);
     void updateDrums(float dt);
     void explodeDrum(Drum& drum);
+    void stepDebris(float dt);
     void resolveArenaContacts();
 
     TankEntity player_{};
@@ -240,6 +242,21 @@ private:
     };
 
     std::vector<ExplosionBurst> explosionBursts_{};
+    struct DebrisPiece
+    {
+        glm::vec3 prevPos{0.0f};
+        glm::vec3 pos{0.0f};
+        glm::quat prevRot{1.0f, 0.0f, 0.0f, 0.0f};
+        glm::quat rot{1.0f, 0.0f, 0.0f, 0.0f};
+        glm::vec3 velocity{0.0f};
+        glm::vec3 angularVel{0.0f};
+        glm::vec3 size{0.5f};
+        shared::BoxModelKind kind{shared::BoxModelKind::DebrisWood};
+        float age{0.0f};
+        float lifetime{3.5f};
+    };
+    std::vector<DebrisPiece> debris_{};
+    std::mt19937 rng_{std::random_device{}()};
     glm::vec3 worldAimPoint_{0.0f, 0.9f, -10.0f};
     glm::vec2 lastCursorPos_{640.0f, 360.0f};
     EntityId hoveredEnemyId_{kInvalidEntityId};
