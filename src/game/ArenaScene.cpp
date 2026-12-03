@@ -1425,6 +1425,14 @@ void ArenaScene::explodeDrum(Drum& drum)
         const glm::vec2 flat{offset.x, offset.z};
         const float flatDistance = glm::length(flat);
         const glm::vec2 away = flatDistance > 0.001f ? flat / flatDistance : glm::vec2{0.0f};
+        if (&tank == &player_)
+        {
+            // Player gets the exaggerated cartoon launch: even the rim of the blast throws it clear.
+            const float punch = 0.55f + 0.45f * strength;
+            tank.applyComicLaunch(glm::vec3{away.x, 0.0f, away.y}, 19.0f * punch, 17.0f * punch, 3.1f * punch, 0.9f);
+            tank.applyDamage(static_cast<int>(45.0f * strength));
+            return;
+        }
         tank.applyBlastVelocity(glm::vec3{away.x * 27.0f, 14.0f, away.y * 27.0f} * (rebound * strength));
         tank.applyDamage(static_cast<int>(45.0f * strength));
     };
@@ -1782,17 +1790,20 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
             ? glm::vec3{0.25f, 0.33f, 0.40f}
             : (wall.halfExtents.y < 1.0f ? glm::vec3{0.66f, 0.42f, 0.16f} : glm::vec3{0.47f, 0.54f, 0.61f});
         frame.boxes.push_back({makeOBBDrawMatrix(wall), tint,
-            false, false, false, wall.center, glm::length(wall.halfExtents)});
+            false, false, false, wall.center, glm::length(wall.halfExtents),
+            wall.halfExtents.y > 3.0f ? shared::BoxModelKind::WallFort : shared::BoxModelKind::WallCover});
     }
 
     const glm::vec3 lanePaint{0.30f, 0.69f, 0.71f};
     for (const auto& position : map_.laneMarks)
     {
         const glm::vec3 ground{position.x, 0.0f, position.z};
-        const glm::vec3 mark = ground + glm::vec3{0, surfaceHeight(ground) + 0.018f, 0};
-        const glm::vec3 tip = mark + glm::vec3{0.0f, 0.0f, -1.2f};
-        frame.lines.push_back({mark + glm::vec3{-0.8f, 0.0f, 0.0f}, tip, lanePaint});
-        frame.lines.push_back({mark + glm::vec3{0.8f, 0.0f, 0.0f}, tip, lanePaint});
+        const glm::vec3 mark = ground + glm::vec3{0, surfaceHeight(ground) + 0.03f, 0};
+        // Meshy chevron decal (1.6 m wide, points -Z); the renderer falls back to a flat painted box.
+        const glm::mat4 markDraw = glm::translate(glm::mat4{1.0f}, mark - glm::vec3{0.0f, 0.0f, 0.4f})
+            * glm::scale(glm::mat4{1.0f}, glm::vec3{1.6f, 0.06f, 1.92f});
+        frame.boxes.push_back({markDraw, lanePaint, false, false, true, mark, 1.0f,
+            shared::BoxModelKind::LaneMarker});
     }
 
     for (const Drum& drum : drums_)
@@ -1827,11 +1838,25 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
     for (const auto& ramp : ramps_)
     {
         frame.boxes.push_back({makeOBBDrawMatrix(ramp.deck), {0.76f, 0.56f, 0.22f}, false, false, false,
-            ramp.deck.center, glm::length(ramp.deck.halfExtents)});
+            ramp.deck.center, glm::length(ramp.deck.halfExtents), shared::BoxModelKind::RampPart});
         frame.boxes.push_back({makeOBBDrawMatrix(ramp.support), {0.50f, 0.37f, 0.16f}, false, false, false,
-            ramp.support.center, glm::length(ramp.support.halfExtents)});
+            ramp.support.center, glm::length(ramp.support.halfExtents), shared::BoxModelKind::RampPart});
+
+        // Meshy ramp: rises toward -Z like the deck. Its peak sits ~80% along the model, so the
+        // footprint runs a quarter past the launch lip to put the peak on the lip and the back slope behind it.
+        const auto& surface = ramp.surface;
+        const float run = surface.startZ - surface.endZ;
+        const float overhang = run * 0.25f;
+        const glm::vec3 rampCenter{(surface.minX + surface.maxX) * 0.5f, surface.topHeight * 0.5f,
+            (surface.startZ + surface.endZ - overhang) * 0.5f};
+        const glm::mat4 rampDraw = glm::translate(glm::mat4{1.0f}, rampCenter)
+            * glm::scale(glm::mat4{1.0f}, glm::vec3{surface.maxX - surface.minX, surface.topHeight, run + overhang});
+        frame.boxes.push_back({rampDraw, {0.76f, 0.56f, 0.22f}, false, false, false,
+            rampCenter, glm::length(glm::vec3{surface.maxX - surface.minX, surface.topHeight, run + overhang}) * 0.5f,
+            shared::BoxModelKind::Ramp});
     }
-    frame.boxes.push_back({makeOBBDrawMatrix(barricadeOBB), glm::vec3{0.52f, 0.55f, 0.60f}, false, false, false, barricadeOBB.center, glm::length(barricadeOBB.halfExtents)});
+    frame.boxes.push_back({makeOBBDrawMatrix(barricadeOBB), glm::vec3{0.52f, 0.55f, 0.60f}, false, false, false,
+        barricadeOBB.center, glm::length(barricadeOBB.halfExtents), shared::BoxModelKind::Barricade});
 
     if (debugOverlay_)
     {

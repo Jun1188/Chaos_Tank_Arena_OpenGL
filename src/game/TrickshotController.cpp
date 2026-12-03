@@ -269,8 +269,9 @@ void TrickshotController::update(
     }
     else
     {
-        const float horizBlend = 1.0f - std::exp(-3.0f * dt);
-        const float vertBlend = 1.0f - std::exp(-2.6f * dt);
+        // Fast enough that a knocked-back player stays in the zoom frame next to the locked enemy.
+        const float horizBlend = 1.0f - std::exp(-6.5f * dt);
+        const float vertBlend = 1.0f - std::exp(-5.0f * dt);
         camTrackPos_.x = glm::mix(camTrackPos_.x, playerPos.x, horizBlend);
         camTrackPos_.z = glm::mix(camTrackPos_.z, playerPos.z, horizBlend);
         camTrackPos_.y = glm::mix(camTrackPos_.y, playerPos.y, vertBlend);

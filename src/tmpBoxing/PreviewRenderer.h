@@ -44,6 +44,15 @@ private:
     std::unique_ptr<SandTankModel> barrelIntactModel_{};
     std::unique_ptr<SandTankModel> barrelDamagedModel_{};
     std::unique_ptr<SandTankModel> projectileModel_{};
+    // Meshy map props (assets/props). Each is normalized to the unit cube at load time.
+    std::unique_ptr<SandTankModel> wallFortModel_{};
+    std::unique_ptr<SandTankModel> wallCoverModel_{};
+    std::unique_ptr<SandTankModel> barricadeModel_{};
+    std::unique_ptr<SandTankModel> rampModel_{};
+    std::unique_ptr<SandTankModel> laneMarkerModel_{};
+    SandTankModel* propModelFor(shared::BoxModelKind kind) const;
+    // Draws a box item with its Meshy model (walls tile along their long axis). False if no model.
+    bool drawPropItem(const game::PreviewBoxItem& box, const glm::mat4& view, const glm::mat4& projection, float alpha) const;
     unsigned int lineVao_{0};
     unsigned int lineVbo_{0};
     bool initialized_{false};

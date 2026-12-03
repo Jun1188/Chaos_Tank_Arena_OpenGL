@@ -60,6 +60,7 @@ struct RuntimeState
     float cameraBlendPhase{};
     float cameraBlendVelocity{};
     float presentedFov{45.0f};
+    float boostFov{0.0f}; // smoothed dash FOV widening (degrees)
     game::CameraShake cameraShake{};
     std::deque<shared::CameraPathSample> cameraPath{};
     float cameraPathTimer{};
@@ -110,6 +111,10 @@ glm::vec3 orbitDirection(float yaw, float pitch)
     return {-std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch)};
 }
 
+// Max offset of the player from the screen center in the wide follow view (radians).
+constexpr float kFrameYaw = 0.40f;
+constexpr float kFramePitch = 0.24f;
+
 void updateManualCamera(float rawDt)
 {
     auto& runtime = g_Runtime;
@@ -133,7 +138,10 @@ void updateManualCamera(float rawDt)
     runtime.smoothedAirHeight = glm::mix(runtime.smoothedAirHeight, height, blend);
     const float hopSuppression = recoilHop ? ctx.heightAboveGround * 0.85f : 0.0f;
     const glm::vec3 anchor = ctx.playerPos - glm::vec3{0.0f, runtime.smoothedAirHeight * 0.38f + hopSuppression, 0.0f};
-    game::stepFollowSpline(runtime.quarterAnchorPos, runtime.followVelocity, anchor, rawDt);
+    // Knockback launches move the hull far faster than driving: tighten the rig so it never falls behind.
+    const bool launched = runtime.scene.player().isComicLaunched();
+    game::stepFollowSpline(runtime.quarterAnchorPos, runtime.followVelocity, anchor, rawDt,
+        launched ? 0.20f : 0.30f, launched ? 1.1f : 2.2f);
     runtime.smoothedMotionSpread = glm::mix(
         runtime.smoothedMotionSpread, std::clamp(ctx.planarSpeed / 12.0f, 0.0f, 1.0f), blend);
 
@@ -146,7 +154,12 @@ void updateManualCamera(float rawDt)
     const glm::vec3 visualAnchor = ctx.playerPos + glm::vec3{0.0f, 2.05f, 0.0f};
     float probeArm = runtime.cameraArmLength;
     runtime.mainCamPos = runtime.scene.fitCamera(visualAnchor, runtime.followEye, probeArm, 0.0f);
-    const glm::vec3 aim = orbitDirection(runtime.aimYaw, runtime.aimPitch);
+    // The mouse steers the view, but the player always stays framed (no staring at the outer walls).
+    const glm::vec3 aim = game::keepSubjectInFrame(runtime.mainCamPos,
+        orbitDirection(runtime.aimYaw, runtime.aimPitch), visualAnchor, kFrameYaw, kFramePitch);
+    // Do not bank hidden pitch beyond the frame limit, so reversing the mouse responds at once.
+    const float framedPitchLimit = std::asin(std::clamp(aim.y, -1.0f, 1.0f)) + 0.02f;
+    runtime.aimPitch = std::max(-0.72f, std::min(runtime.aimPitch, framedPitchLimit));
     runtime.mainCamLookAt = runtime.scene.constrainCameraLook(
         runtime.mainCamPos, runtime.mainCamPos + aim * 22.0f, visualAnchor);
 }
@@ -168,14 +181,14 @@ void updateFrameEffects(float rawDt)
             kind = render::FxKind::MuzzleFlash;
             runtime.dynamicLights.SpawnMuzzleFlash(event.position);
             if (event.sourceId == runtime.scene.player().id())
-                runtime.cameraShake.impulse(0.58f, 1.1f);
+                runtime.cameraShake.impulse(0.30f, 0.55f);
             break;
         case shared::FXKind::Takeoff:
-            runtime.cameraShake.impulse(0.24f * event.scale, 0.38f);
+            runtime.cameraShake.impulse(0.10f * event.scale, 0.18f);
             [[fallthrough]];
         case shared::FXKind::HitTank:
             if (event.targetId == runtime.scene.player().id())
-                runtime.cameraShake.impulse(0.64f, 0.85f);
+                runtime.cameraShake.impulse(0.40f, 0.45f);
             [[fallthrough]];
         case shared::FXKind::Explosion:
             kind = render::FxKind::Explosion;
@@ -184,7 +197,7 @@ void updateFrameEffects(float rawDt)
         case shared::FXKind::Landing:
             kind = render::FxKind::Dust;
             if (event.sourceId == runtime.scene.player().id())
-                runtime.cameraShake.impulse(0.22f, 0.36f);
+                runtime.cameraShake.impulse(0.07f, 0.12f);
             break;
         case shared::FXKind::Impact: break;
         }
@@ -232,6 +245,7 @@ void resetArenaCamera(Camera& cam)
     g_Runtime.smoothedMotionSpread = 0.0f;
     g_Runtime.mainCamFovDeg = 45.0f;
     g_Runtime.presentedFov = g_Runtime.mainCamFovDeg;
+    g_Runtime.boostFov = 0.0f;
     cam.RefWorldUp({0.0f, 1.0f, 0.0f});
     updateManualCamera(0.0f);
     cam.PlaceAt(g_Runtime.mainCamPos);
@@ -263,8 +277,9 @@ void presentArenaCamera(Camera& camera, float renderAlpha, float dt)
     frame.zoomAlphaFade = zoom.weight;
     const glm::vec3 safeEye = runtime.scene.fitCamera(playerAnchor, zoom.value, runtime.cameraArmLength, dt,
         1.0f - zoom.weight);
-    const glm::vec3 wideLook = runtime.scene.constrainCameraLook(
-        safeEye, safeEye + orbitDirection(runtime.aimYaw, runtime.aimPitch) * 22.0f, playerAnchor);
+    const glm::vec3 wideDir = game::keepSubjectInFrame(safeEye,
+        orbitDirection(runtime.aimYaw, runtime.aimPitch), playerAnchor, kFrameYaw, kFramePitch);
+    const glm::vec3 wideLook = runtime.scene.constrainCameraLook(safeEye, safeEye + wideDir * 22.0f, playerAnchor);
     const glm::vec3 tightLook = runtime.scene.constrainCameraLook(safeEye, request.lookAt, playerAnchor);
     const glm::quat wideRotation = game::cameraOrientation(safeEye, wideLook);
     const glm::quat tightRotation = game::cameraOrientation(safeEye, tightLook);
@@ -276,20 +291,25 @@ void presentArenaCamera(Camera& camera, float renderAlpha, float dt)
 
     // Impulses are view-space offsets. They never feed the follow pivot or game aim.
     const glm::vec2 shake = runtime.cameraShake.sample();
-    const glm::quat angularShake = glm::angleAxis(0.009f * shake.x, glm::vec3{0, 1, 0})
-        * glm::angleAxis(0.010f * shake.y, glm::vec3{1, 0, 0})
-        * glm::angleAxis(0.006f * shake.x, glm::vec3{0, 0, 1});
+    const glm::quat angularShake = glm::angleAxis(0.0055f * shake.x, glm::vec3{0, 1, 0})
+        * glm::angleAxis(0.0065f * shake.y, glm::vec3{1, 0, 0})
+        * glm::angleAxis(0.0030f * shake.x, glm::vec3{0, 0, 1});
     pose.rotation = glm::normalize(baseRotation * angularShake);
     pose.position = safeEye;
     if (glm::dot(shake, shake) > 1e-6f)
     {
-        const glm::vec3 offset = baseRotation * glm::vec3{0.075f * shake.x, 0.09f * shake.y, 0.0f};
+        const glm::vec3 offset = baseRotation * glm::vec3{0.045f * shake.x, 0.055f * shake.y, 0.0f};
         float shakeArm = -1.0f;
         pose.position = runtime.scene.fitCamera(safeEye, safeEye + offset, shakeArm, 0.0f);
     }
 
     const float zoomFov = runtime.scene.trickshot().config().subFovDeg;
-    runtime.presentedFov = glm::mix(runtime.mainCamFovDeg, zoomFov, zoom.weight) + runtime.cameraShake.fovKick;
+    // Dash speed reads through a smooth lens widening rather than extra shake.
+    const float boostFovTarget = 8.0f * std::clamp(frame.boostRatio, 0.0f, 1.0f)
+        * std::clamp(runtime.smoothedMotionSpread * 1.4f, 0.0f, 1.0f);
+    runtime.boostFov = glm::mix(runtime.boostFov, boostFovTarget, 1.0f - std::exp(-(boostFovTarget > runtime.boostFov ? 6.0f : 3.0f) * dt));
+    runtime.presentedFov = glm::mix(runtime.mainCamFovDeg + runtime.boostFov, zoomFov, zoom.weight)
+        + runtime.cameraShake.fovKick;
     camera.PlaceAt(pose.position);
     camera.RefWorldUp(pose.up());
     camera.FocusAt(pose.position + pose.forward());
@@ -514,7 +534,7 @@ void Application::Update()
     else
     {
         g_Runtime.aimYaw = wrapAnglePiMain(g_Runtime.aimYaw - rawMouseDelta.x * 0.0032f);
-        g_Runtime.aimPitch = std::clamp(g_Runtime.aimPitch - rawMouseDelta.y * 0.0018f, -0.72f, 0.34f);
+        g_Runtime.aimPitch = std::clamp(g_Runtime.aimPitch - rawMouseDelta.y * 0.0018f, -0.72f, 0.26f);
     }
     updateManualCamera(0.0f);
 

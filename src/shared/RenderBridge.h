@@ -85,6 +85,13 @@ enum class BoxModelKind : std::uint8_t
     BarrelIntact,
     BarrelDamaged,
     ProjectileFallback,
+    // Meshy map props. The box matrix is the collision/visual footprint (unit cube -> world).
+    WallFort,   // tall wall, tiled along its long axis
+    WallCover,  // low/medium cover wall, tiled along its long axis
+    Barricade,
+    Ramp,       // drawn only when the ramp model loaded; footprint includes the back slope
+    RampPart,   // deck/support boxes: fallback shown only when the ramp model is missing
+    LaneMarker, // flat chevron decal, points -Z
 };
 
 struct PreviewBoxItem

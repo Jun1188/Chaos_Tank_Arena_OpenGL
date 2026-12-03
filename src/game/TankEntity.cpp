@@ -238,6 +238,8 @@ void TankEntity::reset(EntityId id, const glm::vec3& groundPos, float bodyYawRad
     recoilSlideVelXZ_ = glm::vec3{0.0f};
     driveTiltLocked_ = false;
     boostBlend_ = 0.0f;
+    launchLock_ = 0.0f;
+    comicFlight_ = false;
 }
 
 void TankEntity::teleport(const glm::vec3& groundPos)
@@ -421,6 +423,13 @@ void TankEntity::applyHitImpulse(const glm::vec3& hitPoint, const glm::vec3& imp
     const float len = glm::length(dir);
     dir = (len > 1e-4f) ? (dir / len) : glm::vec3{0.0f, 0.0f, -1.0f};
 
+    if (spec_.comicManeuvers)
+    {
+        // Player: a big readable arc backward along the shell path instead of a lever-driven wobble.
+        applyComicLaunch(dir, 15.5f, 14.5f, 2.6f, 0.75f);
+        return;
+    }
+
     const OBB body = evaluatePose().bodyOBB;
     // A hit on the player's centerline still rocks the suspension.
     const glm::vec3 leverPoint = hitPoint + body.axes[1] * (spec_.comicManeuvers ? 0.22f : 0.0f);
@@ -452,6 +461,25 @@ void TankEntity::applyBlastVelocity(const glm::vec3& deltaVelocity)
         curr_.velocity *= 38.0f / speed;
     curr_.velocity.y = std::min(kMaxAirRiseSpeed, curr_.velocity.y);
     beginAirborneImpact();
+}
+
+void TankEntity::applyComicLaunch(const glm::vec3& awayDir, float horizontalSpeed, float upSpeed,
+    float tumbleRate, float lockSeconds)
+{
+    glm::vec3 away{awayDir.x, 0.0f, awayDir.z};
+    const float awayLength = glm::length(away);
+    // Straight down/up hits fall back to pushing the hull backward.
+    away = awayLength > 1e-4f ? away / awayLength
+        : glm::vec3{std::sin(curr_.bodyYaw), 0.0f, std::cos(curr_.bodyYaw)};
+
+    // Replace (not add) the motion so repeated hits never stack into a jittery mess.
+    curr_.velocity = away * horizontalSpeed + glm::vec3{0.0f, std::min(upSpeed, kMaxAirRiseSpeed), 0.0f};
+    // One clean tumble: the top tips away from the source (pure rotation about the travel-normal axis).
+    const glm::vec3 tumbleAxisWorld = glm::normalize(glm::cross(glm::vec3{0.0f, 1.0f, 0.0f}, away));
+    curr_.angularVel = glm::inverse(curr_.bodyRot) * tumbleAxisWorld * tumbleRate;
+    beginAirborneImpact();
+    launchLock_ = std::max(launchLock_, lockSeconds);
+    comicFlight_ = true;
 }
 
 glm::vec3 TankEntity::contactVelocity() const
@@ -493,7 +521,8 @@ void TankEntity::applyContactImpulse(const glm::vec3& point, const glm::vec3& im
     const glm::vec3 angularBefore = curr_.angularVel;
     curr_.velocity = before;
     const OBB hull = contactHull();
-    const glm::vec3 torquePoint = applyTorque ? point : hull.center;
+    // During a comic launch keep the single clean tumble; contacts only redirect the arc.
+    const glm::vec3 torquePoint = (applyTorque && !isComicLaunched()) ? point : hull.center;
     Physics::applyImpulseAt(hull, 1.0f, torquePoint, impulse, curr_.velocity, curr_.angularVel);
     const bool startedSpin = glm::distance(curr_.angularVel, angularBefore) > 0.12f;
     if (curr_.airborne)
@@ -547,6 +576,10 @@ void TankEntity::applyDrive(
     const float previousYaw = curr_.bodyYaw;
 
     const float previousBottomY = previousPos.y - minBodyYAboveSurface(curr_.bodyRot, spec_);
+    launchLock_ = std::max(0.0f, launchLock_ - dt);
+    if (!curr_.airborne)
+        comicFlight_ = false; // any grounding path (landing, teleport, ramp) ends the launch arc
+    const bool launchLocked = curr_.airborne && launchLock_ > 0.0f;
 
     const float boostTarget = boostActive ? 1.0f : 0.0f;
     boostBlend_ += (boostTarget - boostBlend_) * (1.0f - std::exp(-(boostActive ? liveTuning().motion.boostInRate : liveTuning().motion.boostOutRate) * dt));
@@ -724,8 +757,9 @@ void TankEntity::applyDrive(
 
     // Airborne: altitude-enhanced gravity + brisk descent so high jumps land quickly without dragging.
     const float airAccel = spec_.airControlAccel * glm::mix(1.0f, 1.45f, boostBlend_);
-    curr_.velocity += moveDirXZ * (airAccel * dt);
-    if (boostActive && !recoilHopActive_)
+    if (!launchLocked)
+        curr_.velocity += moveDirXZ * (airAccel * dt);
+    if (boostActive && !recoilHopActive_ && !launchLocked)
     {
         const glm::vec3 lateral = glm::inverse(curr_.bodyRot) * moveDirXZ;
         const float blend = 1.0f - std::exp(-3.4f * dt);
@@ -817,6 +851,8 @@ void TankEntity::applyDrive(
         curr_.angularVel = glm::vec3{0.0f};
         curr_.airborne = false;
         recoilHopActive_ = false;
+        launchLock_ = 0.0f;
+        comicFlight_ = false;
         airRecoilCount_ = 0;
         curr_.onRamp = ramp && ramp->containsXZ(curr_.bodyPos.x, curr_.bodyPos.z) && resolvedSurface > 0.01f;
         curr_.bodyPitch = 0.0f;

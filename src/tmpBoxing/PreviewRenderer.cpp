@@ -13,6 +13,7 @@
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <iterator>
 #include <print>
 #include <string>
 
@@ -34,6 +35,17 @@ glm::mat4 makeShellWorldMatrix(const glm::vec3& pos, const glm::vec3& velocity)
     world[2] = glm::vec4{-fwd, 0.0f};
     world[3] = glm::vec4{pos, 1.0f};
     return world;
+}
+
+// Maps a Meshy prop (bottom-center origin, size `dims` after its root node) onto the unit cube.
+glm::mat4 unitCubeFromProp(const glm::vec3& dims)
+{
+    return glm::scale(glm::mat4{1.0f}, 1.0f / dims) * glm::translate(glm::mat4{1.0f}, glm::vec3{0.0f, -0.5f * dims.y, 0.0f});
+}
+
+bool isWallKind(shared::BoxModelKind kind)
+{
+    return kind == shared::BoxModelKind::WallFort || kind == shared::BoxModelKind::WallCover;
 }
 } // namespace
 
@@ -116,6 +128,27 @@ bool PreviewRenderer::init()
         tankFsPath,
         projectileNormalize);
 
+    // Meshy map props (sizes from assets/props/README.md). Missing files keep the box fallback.
+    const auto loadProp = [&](std::unique_ptr<SandTankModel>& slot, std::string_view file, const glm::mat4& normalize) {
+        const std::string path = resolveRepoPathString(file);
+        if (!std::filesystem::exists(path))
+        {
+            std::println(std::cerr, "[tmpBoxing] prop missing, box fallback: {}", path);
+            return;
+        }
+        slot = std::make_unique<SandTankModel>();
+        slot->loadStaticProp(path, tankVsPath, tankFsPath, normalize);
+    };
+    const glm::mat4 rotateY90 = glm::rotate(glm::mat4{1.0f}, glm::half_pi<float>(), glm::vec3{0.0f, 1.0f, 0.0f});
+    const glm::mat4 rotateY180 = glm::rotate(glm::mat4{1.0f}, glm::pi<float>(), glm::vec3{0.0f, 1.0f, 0.0f});
+    loadProp(wallFortModel_, "assets/props/wall-fort-module.glb", unitCubeFromProp({1.0f, 0.642f, 0.494f}));
+    loadProp(wallCoverModel_, "assets/props/wall-cover-module.glb", unitCubeFromProp({1.0f, 0.467f, 0.765f}));
+    loadProp(barricadeModel_, "assets/props/barricade-desert.glb", unitCubeFromProp({1.0f, 0.41f, 0.375f}));
+    // Ramp model rises toward +X; the game ramp rises toward -Z (unit-cube X = width, Z = run).
+    loadProp(rampModel_, "assets/props/ramp-desert.glb", rotateY90 * unitCubeFromProp({1.0f, 0.34f, 0.514f}));
+    // Chevron points +Z in the file; the lane marks point -Z.
+    loadProp(laneMarkerModel_, "assets/props/lane-marker-chevron.glb", rotateY180 * unitCubeFromProp({0.833f, 0.153f, 1.0f}));
+
     glGenVertexArrays(1, &lineVao_);
     glGenBuffers(1, &lineVbo_);
     glBindVertexArray(lineVao_);
@@ -139,6 +172,56 @@ bool PreviewRenderer::init()
     return initialized_;
 }
 
+SandTankModel* PreviewRenderer::propModelFor(shared::BoxModelKind kind) const
+{
+    const auto ready = [](const std::unique_ptr<SandTankModel>& model) { return model && model->ready() ? model.get() : nullptr; };
+    switch (kind)
+    {
+    case shared::BoxModelKind::BarrelIntact: return ready(barrelIntactModel_);
+    case shared::BoxModelKind::BarrelDamaged: return ready(barrelDamagedModel_);
+    case shared::BoxModelKind::WallFort: return ready(wallFortModel_);
+    case shared::BoxModelKind::WallCover: return ready(wallCoverModel_);
+    case shared::BoxModelKind::Barricade: return ready(barricadeModel_);
+    case shared::BoxModelKind::Ramp: return ready(rampModel_);
+    case shared::BoxModelKind::LaneMarker: return ready(laneMarkerModel_);
+    default: return nullptr;
+    }
+}
+
+bool PreviewRenderer::drawPropItem(
+    const game::PreviewBoxItem& box, const glm::mat4& view, const glm::mat4& projection, float alpha) const
+{
+    SandTankModel* model = propModelFor(box.modelKind);
+    if (!model)
+        return false;
+    if (!isWallKind(box.modelKind))
+    {
+        model->drawStatic(box.worldMatrix, glm::vec3{1.0f}, view, projection, alpha);
+        return true;
+    }
+
+    // Tile wall modules along the long horizontal axis so they keep their proportions.
+    const float lengthX = glm::length(glm::vec3{box.worldMatrix[0]});
+    const float lengthZ = glm::length(glm::vec3{box.worldMatrix[2]});
+    const float height = glm::length(glm::vec3{box.worldMatrix[1]});
+    const bool alongZ = lengthZ > lengthX;
+    const float length = alongZ ? lengthZ : lengthX;
+    const float segment = std::clamp(height * (box.modelKind == shared::BoxModelKind::WallFort ? 0.75f : 1.1f), 2.4f, 6.0f);
+    const int count = std::max(1, static_cast<int>(std::lround(length / segment)));
+    const glm::mat4 turn = alongZ
+        ? glm::rotate(glm::mat4{1.0f}, glm::half_pi<float>(), glm::vec3{0.0f, 1.0f, 0.0f}) : glm::mat4{1.0f};
+    for (int i = 0; i < count; ++i)
+    {
+        const float offset = -0.5f + (static_cast<float>(i) + 0.5f) / static_cast<float>(count);
+        const float shrink = 1.0f / static_cast<float>(count);
+        const glm::mat4 local = glm::translate(glm::mat4{1.0f}, alongZ ? glm::vec3{0.0f, 0.0f, offset} : glm::vec3{offset, 0.0f, 0.0f})
+            * glm::scale(glm::mat4{1.0f}, alongZ ? glm::vec3{1.0f, 1.0f, shrink} : glm::vec3{shrink, 1.0f, 1.0f})
+            * turn;
+        model->drawStatic(box.worldMatrix * local, glm::vec3{1.0f}, view, projection, alpha);
+    }
+    return true;
+}
+
 void PreviewRenderer::recordPlayerMotion(const game::PreviewFrame& frame, float dt)
 {
     if (frame.matchOutcome != shared::MatchOutcome::Playing || !frame.playerHp)
@@ -152,13 +235,14 @@ void PreviewRenderer::recordPlayerMotion(const game::PreviewFrame& frame, float 
         return;
     motionTime_ += dt;
     // Fade in quickly when the player drives, fade out more slowly when input stops (no pop).
-    const float target = std::clamp(frame.playerDriveInput, 0.0f, 1.0f);
+    // Dash (Shift) keeps the afterimage at full strength even while steering input eases off.
+    const float target = std::clamp(std::max(frame.playerDriveInput, frame.boostRatio), 0.0f, 1.0f);
     const float rate = target > controlBlend_ ? 12.0f : 6.0f;
     controlBlend_ += (target - controlBlend_) * (1.0f - std::exp(-rate * dt));
     if (!playerMotion_.empty() && motionTime_ - playerMotion_.back().time < 0.008f)
         return;
     playerMotion_.push_back({player->pose, motionTime_});
-    while (playerMotion_.size() > 20 || motionTime_ - playerMotion_.front().time > 0.16f)
+    while (playerMotion_.size() > 40 || motionTime_ - playerMotion_.front().time > 0.26f)
         playerMotion_.pop_front();
 }
 
@@ -171,8 +255,6 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
     const float ghostAlpha = glm::mix(1.0f, 0.14f, glm::clamp(frame.zoomAlphaFade, 0.0f, 1.0f));
     const bool tankGlbReady = (tankModel_ && tankModel_->ready());
     const bool hoverGlbReady = (hoverEnemyModel_ && hoverEnemyModel_->ready());
-    const bool barrelIntactReady = (barrelIntactModel_ && barrelIntactModel_->ready());
-    const bool barrelDamagedReady = (barrelDamagedModel_ && barrelDamagedModel_->ready());
     const bool projectileGlbReady = (projectileModel_ && projectileModel_->ready());
     auto& meshes = cubeModel_->Meshes();
 
@@ -185,13 +267,13 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
         return nullptr;
     };
 
-    const auto resolvePropModel = [&](shared::BoxModelKind kind) -> SandTankModel*
-    {
-        if (kind == shared::BoxModelKind::BarrelIntact && barrelIntactReady)
-            return barrelIntactModel_.get();
-        if (kind == shared::BoxModelKind::BarrelDamaged && barrelDamagedReady)
-            return barrelDamagedModel_.get();
-        return nullptr;
+    const auto resolvePropModel = [&](shared::BoxModelKind kind) { return propModelFor(kind); };
+    const bool rampModelReady = rampModel_ && rampModel_->ready();
+    // Items that must not fall back to the plain box: the ramp footprint (only meaningful as a model)
+    // and the deck/support boxes once the ramp model replaces them.
+    const auto hiddenWithoutModel = [&](const game::PreviewBoxItem& box) {
+        return (box.modelKind == shared::BoxModelKind::Ramp && !rampModelReady)
+            || (box.modelKind == shared::BoxModelKind::RampPart && rampModelReady);
     };
 
     const glm::vec3 camPos{glm::inverse(view)[3]};
@@ -228,7 +310,8 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
         const bool hasTankRig = tankGlbReady ||
             (hoverGlbReady && box.fallbackTankKind == shared::TankModelKind::HoverEnemy);
         return (box.tankFallback && hasTankRig)
-            || (box.modelKind == shared::BoxModelKind::ProjectileFallback && projectileGlbReady);
+            || (box.modelKind == shared::BoxModelKind::ProjectileFallback && projectileGlbReady)
+            || hiddenWithoutModel(box);
     };
 
     // Pass 1: Opaque geometry (barrel, zoom target, floor, projectiles, and anything behind target depth).
@@ -248,12 +331,10 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
     {
         if (box.wireframe)
             continue;
-        SandTankModel* prop = resolvePropModel(box.modelKind);
-        if (!prop)
+        if (!resolvePropModel(box.modelKind))
             continue;
-        const bool occludes = boxOccludes(box);
-        if (!occludes)
-            prop->drawStatic(box.worldMatrix, glm::vec3{1.0f}, view, projection, 1.0f);
+        if (!boxOccludes(box))
+            drawPropItem(box, view, projection, 1.0f);
     }
 
     if (projectileGlbReady)
@@ -310,13 +391,18 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
     {
         const auto& now = playerMotion_.back().pose;
         const float lock = frame.hasZoomSubject ? frame.zoomAlphaFade : 0.0f;
-        const glm::vec3 motionTint = glm::mix(
-            glm::vec3{0.84f, 0.94f, 1.10f}, glm::vec3{1.35f, 0.28f, 0.23f}, lock);
+        const float dash = std::clamp(frame.boostRatio, 0.0f, 1.0f);
+        const glm::vec3 driveTint = glm::mix(glm::vec3{0.84f, 0.94f, 1.10f}, glm::vec3{0.55f, 1.05f, 1.55f}, dash);
+        const glm::vec3 motionTint = glm::mix(driveTint, glm::vec3{1.35f, 0.28f, 0.23f}, lock);
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         glDepthMask(GL_FALSE);
-        for (const float age : {0.090f, 0.058f, 0.030f})
+        // Oldest first so nearer copies draw over the faint tail. Dash adds three longer echoes.
+        static constexpr float kAges[]{0.200f, 0.160f, 0.122f, 0.090f, 0.058f, 0.030f};
+        const std::size_t firstAge = dash > 0.15f ? 0 : 3;
+        for (std::size_t ageIndex = firstAge; ageIndex < std::size(kAges); ++ageIndex)
         {
+            const float age = kAges[ageIndex];
             auto past = std::lower_bound(playerMotion_.begin(), playerMotion_.end(), motionTime_ - age,
                 [](const auto& sample, float time) { return sample.time < time; });
             if (past == playerMotion_.end() || std::abs((motionTime_ - past->time) - age) > 0.021f)
@@ -326,9 +412,10 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
             const float roll = 1.0f - glm::dot(glm::vec3{past->pose.bodyWorld[1]}, glm::vec3{now.bodyWorld[1]});
             const float strength = controlBlend_
                 * std::clamp((shift - 0.13f) * 0.68f + (turn + roll) * 2.6f, 0.0f, 1.0f);
-            if (strength > 0.03f)
+            const float baseAlpha = glm::mix(0.22f - age * 1.55f, 0.42f - age * 1.6f, dash);
+            if (strength > 0.03f && baseAlpha > 0.0f)
                 tankModel_->draw(past->pose, motionTint, view, projection,
-                    (0.22f - age * 1.55f) * strength, TankRenderFilter::All, lock * 0.34f);
+                    baseAlpha * strength, TankRenderFilter::All, lock * 0.34f);
         }
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
@@ -360,8 +447,8 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
                 resolveRigModel(tank)->draw(tank.pose, tank.tint, view, projection,
                     ghostAlpha, TankRenderFilter::HullOnly, tank.redOverlayAlpha);
             }
-            else if (auto* prop = resolvePropModel(ghost.box->modelKind))
-                prop->drawStatic(ghost.box->worldMatrix, glm::vec3{1.0f}, view, projection, ghostAlpha);
+            else if (drawPropItem(*ghost.box, view, projection, ghostAlpha))
+                continue;
             else
             {
                 transparentShader_->Bind();
@@ -410,8 +497,6 @@ void PreviewRenderer::drawShadowCasters(const game::PreviewFrame& frame, const g
 
     const bool tankGlbReady = (tankModel_ && tankModel_->ready());
     const bool hoverGlbReady = (hoverEnemyModel_ && hoverEnemyModel_->ready());
-    const bool barrelIntactReady = (barrelIntactModel_ && barrelIntactModel_->ready());
-    const bool barrelDamagedReady = (barrelDamagedModel_ && barrelDamagedModel_->ready());
     const bool projectileGlbReady = (projectileModel_ && projectileModel_->ready());
 
     for (const game::PreviewTankItem& tank : frame.tanks)
@@ -422,14 +507,11 @@ void PreviewRenderer::drawShadowCasters(const game::PreviewFrame& frame, const g
             tankModel_->draw(tank.pose, tank.tint, lightView, lightProjection, 1.0f, TankRenderFilter::All);
     }
 
+    const bool rampModelReady = rampModel_ && rampModel_->ready();
     for (const game::PreviewBoxItem& box : frame.boxes)
     {
-        if (box.wireframe)
-            continue;
-        if (box.modelKind == shared::BoxModelKind::BarrelIntact && barrelIntactReady)
-            barrelIntactModel_->drawStatic(box.worldMatrix, glm::vec3{1.0f}, lightView, lightProjection, 1.0f);
-        else if (box.modelKind == shared::BoxModelKind::BarrelDamaged && barrelDamagedReady)
-            barrelDamagedModel_->drawStatic(box.worldMatrix, glm::vec3{1.0f}, lightView, lightProjection, 1.0f);
+        if (!box.wireframe)
+            drawPropItem(box, lightView, lightProjection, 1.0f);
     }
 
     if (projectileGlbReady)
@@ -447,9 +529,10 @@ void PreviewRenderer::drawShadowCasters(const game::PreviewFrame& frame, const g
             (hoverGlbReady && box.fallbackTankKind == shared::TankModelKind::HoverEnemy);
         if (box.wireframe || (box.tankFallback && tankRigReady))
             continue;
-        if ((box.modelKind == shared::BoxModelKind::BarrelIntact && barrelIntactReady) ||
-            (box.modelKind == shared::BoxModelKind::BarrelDamaged && barrelDamagedReady) ||
-            (box.modelKind == shared::BoxModelKind::ProjectileFallback && projectileGlbReady))
+        if (propModelFor(box.modelKind) ||
+            (box.modelKind == shared::BoxModelKind::ProjectileFallback && projectileGlbReady) ||
+            (box.modelKind == shared::BoxModelKind::Ramp && !rampModelReady) ||
+            (box.modelKind == shared::BoxModelKind::RampPart && rampModelReady))
             continue;
         shader_->SetUniform("model", box.worldMatrix);
         for (Mesh& mesh : cubeModel_->Meshes())
@@ -473,6 +556,11 @@ void PreviewRenderer::shutdown()
         glDeleteVertexArrays(1, &lineVao_);
         lineVao_ = 0;
     }
+    laneMarkerModel_.reset();
+    rampModel_.reset();
+    barricadeModel_.reset();
+    wallCoverModel_.reset();
+    wallFortModel_.reset();
     projectileModel_.reset();
     barrelDamagedModel_.reset();
     barrelIntactModel_.reset();

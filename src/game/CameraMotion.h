@@ -50,11 +50,13 @@ inline glm::vec3 cubicCameraPath(const CubicCameraPath& path, float t)
         + path.endControl * (3.0f * s * t * t) + path.end * (t * t * t);
 }
 
-inline void stepFollowSpline(glm::vec3& eye, glm::vec3& velocity, const glm::vec3& goal, float dt)
+// `horizon` is the catch-up time; `maxLag` hard-limits how far the anchor may trail the goal so a
+// knocked-back player can never outrun the camera rig and slip out of frame.
+inline void stepFollowSpline(glm::vec3& eye, glm::vec3& velocity, const glm::vec3& goal, float dt,
+    float horizon = 0.38f, float maxLag = 3.5f)
 {
     if (dt <= 0.0f)
         return;
-    constexpr float horizon = 0.38f;
     constexpr CameraSpline<CubicCameraPath> curve{linearCameraTime, cubicCameraPath};
     const CubicCameraPath path{eye, eye + velocity * (horizon / 3.0f), goal, goal};
     const auto sample = curve.sample(path, dt / horizon);
@@ -66,10 +68,10 @@ inline void stepFollowSpline(glm::vec3& eye, glm::vec3& velocity, const glm::vec
     eye = sample.value;
     const glm::vec3 error = goal - eye;
     const float distance = glm::length(error);
-    if (distance > 3.5f)
+    if (distance > maxLag)
     {
         const glm::vec3 toward = error / distance;
-        eye += toward * (distance - 3.5f);
+        eye += toward * (distance - maxLag);
         velocity -= toward * std::min(0.0f, glm::dot(velocity, toward));
     }
 }
@@ -135,6 +137,30 @@ inline glm::quat cameraOrientation(const glm::vec3& eye, const glm::vec3& look)
     return glm::quatLookAtRH(glm::normalize(look - eye), glm::vec3{0.0f, 1.0f, 0.0f});
 }
 
+// Rotates `lookDir` the least amount needed so `subject` stays within the given yaw/pitch offsets
+// from the screen center. Used to keep the player (and a locked enemy) framed whatever the mouse,
+// knockback or follow lag does. Angles are radians; yaw follows atan2(-x, -z) like the aim yaw.
+inline glm::vec3 keepSubjectInFrame(const glm::vec3& eye, const glm::vec3& lookDir, const glm::vec3& subject,
+    float maxYawOffset, float maxPitchOffset)
+{
+    const glm::vec3 toSubject = subject - eye;
+    const float subjectDistance = glm::length(toSubject);
+    const float lookLength = glm::length(lookDir);
+    if (subjectDistance < 0.5f || lookLength < 1e-4f)
+        return lookDir;
+    const glm::vec3 look = lookDir / lookLength;
+    const glm::vec3 seen = toSubject / subjectDistance;
+    constexpr float kPi = 3.14159265358979323846f;
+    const auto wrap = [](float a) { return std::remainder(a, 2.0f * kPi); };
+    const float lookYaw = std::atan2(-look.x, -look.z);
+    const float lookPitch = std::asin(std::clamp(look.y, -1.0f, 1.0f));
+    const float seenYaw = std::atan2(-seen.x, -seen.z);
+    const float seenPitch = std::asin(std::clamp(seen.y, -1.0f, 1.0f));
+    const float yaw = seenYaw + std::clamp(wrap(lookYaw - seenYaw), -maxYawOffset, maxYawOffset);
+    const float pitch = std::clamp(lookPitch, seenPitch - maxPitchOffset, seenPitch + maxPitchOffset);
+    return glm::vec3{-std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch)};
+}
+
 struct CameraShake
 {
     float time{};
@@ -146,8 +172,8 @@ struct CameraShake
         time += dt;
         stepCameraSpring(strength, strengthVelocity_, strengthEnvelope_, 42.0f, dt);
         stepCameraSpring(fovKick, lensVelocity_, lensEnvelope_, 39.0f, dt);
-        strengthEnvelope_ *= std::exp(-15.0f * dt);
-        lensEnvelope_ *= std::exp(-19.0f * dt);
+        strengthEnvelope_ *= std::exp(-17.0f * dt);
+        lensEnvelope_ *= std::exp(-21.0f * dt);
     }
 
     void impulse(float amount, float lensKick)
@@ -158,7 +184,9 @@ struct CameraShake
 
     glm::vec2 sample() const
     {
-        return strength * glm::vec2{std::sin(41.0f * time), std::sin(53.0f * time + 0.72f)};
+        // Low, incommensurate frequencies give a weighty roll instead of a high-frequency buzz.
+        return strength * glm::vec2{std::sin(19.0f * time) * 0.7f + std::sin(31.0f * time + 1.3f) * 0.3f,
+            std::sin(23.0f * time + 0.72f) * 0.7f + std::sin(37.0f * time + 2.1f) * 0.3f};
     }
 
 private:

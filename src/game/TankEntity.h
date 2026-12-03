@@ -45,7 +45,7 @@ struct TankSpec
 
     bool comicManeuvers{true};
     float moveSpeed{8.5f};
-    float boostSpeedMultiplier{2.15f};
+    float boostSpeedMultiplier{2.85f};
     float turnSpeedRad{10.0f};
     float airControlAccel{5.5f};
     float gravity{15.5f};
@@ -99,6 +99,12 @@ public:
     void applyFireRecoil(const glm::vec3& fireForward);
     void applyHitImpulse(const glm::vec3& hitPoint, const glm::vec3& impulseDir);
     void applyBlastVelocity(const glm::vec3& deltaVelocity);
+    // Exaggerated cartoon knockback: a high arc away from the source with one clean tumble.
+    // Air control is suspended for `lockSeconds` so the arc reads before the player steers again.
+    void applyComicLaunch(const glm::vec3& awayDir, float horizontalSpeed, float upSpeed,
+        float tumbleRate, float lockSeconds);
+    // True for the whole launch arc (until landing), not only while air control is locked.
+    bool isComicLaunched() const { return curr_.airborne && comicFlight_; }
     void applyContactImpulse(const glm::vec3& point, const glm::vec3& impulse, bool applyTorque);
     void separateContact(const glm::vec3& displacement, const RampSurface* ramp, const glm::vec2& arenaHalfExtents);
     glm::vec3 contactVelocity() const;
@@ -179,6 +185,8 @@ private:
     float driveBasisYaw_{0.0f};
     glm::vec3 recoilSlideVelXZ_{0.0f};
     float boostBlend_{0.0f};
+    float launchLock_{0.0f};
+    bool comicFlight_{false};
     std::mt19937 rng_{std::random_device{}()};
 };
 } // namespace game

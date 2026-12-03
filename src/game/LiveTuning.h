@@ -33,7 +33,7 @@ struct LiveTuning
 
     struct Motion
     {
-        float boostInRate{7.0f};
+        float boostInRate{11.0f};
         float boostOutRate{5.0f};
         float pitchRate{7.0f};
         float hullFollowRate{8.0f};
