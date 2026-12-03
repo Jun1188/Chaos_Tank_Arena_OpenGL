@@ -43,6 +43,8 @@ struct RuntimeState
     glm::vec3 quarterAnchorPos{0.0f, 0.0f, 10.0f};
     float aimYaw{0.0f};
     float aimPitch{-0.12f};
+    float camYaw{0.0f};
+    float camPitch{-0.12f};
     glm::vec2 pendingZoomDelta{0.0f};
     bool waitForMouseSample{true};
     bool mouseCaptured{false};
@@ -94,10 +96,8 @@ float wrapAnglePiMain(float angle)
     return angle;
 }
 
-glm::vec3 manualAimDirection()
+glm::vec3 orbitDirection(float yaw, float pitch)
 {
-    const float yaw = g_Runtime.aimYaw;
-    const float pitch = g_Runtime.aimPitch;
     return {-std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch)};
 }
 
@@ -107,35 +107,36 @@ void updateManualCamera(float rawDt)
     const float alpha = runtime.scene.matchOutcome() == shared::MatchOutcome::Playing
         ? runtime.timeManager.alpha() : 1.0f;
     const game::AimCameraContext ctx = runtime.scene.cameraAimContext(alpha);
-    const glm::vec3 aim = manualAimDirection();
-    const glm::vec3 forward = glm::normalize(glm::vec3{aim.x, 0.0f, aim.z});
+    const float angleBlend = 1.0f - std::exp(-8.0f * rawDt);
+    const float yawStep = glm::radians(240.0f) * rawDt;
+    const float pitchStep = glm::radians(120.0f) * rawDt;
+    runtime.camYaw = wrapAnglePiMain(runtime.camYaw + std::clamp(
+        wrapAnglePiMain(runtime.aimYaw - runtime.camYaw) * angleBlend, -yawStep, yawStep));
+    const float pitchTarget = std::clamp(runtime.aimPitch, -0.55f, 0.20f);
+    runtime.camPitch += std::clamp((pitchTarget - runtime.camPitch) * angleBlend, -pitchStep, pitchStep);
+    const glm::vec3 orbit = orbitDirection(runtime.camYaw, runtime.camPitch);
+    const glm::vec3 forward = glm::normalize(glm::vec3{orbit.x, 0.0f, orbit.z});
     const glm::vec3 right = glm::cross(forward, glm::vec3{0.0f, 1.0f, 0.0f});
     const bool recoilHop = runtime.scene.player().isInRecoilHop();
-    const bool highAirborne = ctx.airborne && !recoilHop && ctx.heightAboveGround > 0.85f;
-    const float height = highAirborne ? ctx.heightAboveGround : 0.0f;
-    const float blend = 1.0f - std::exp(-6.0f * rawDt);
-    const float hopSuppression = recoilHop ? ctx.heightAboveGround * 0.85f : 0.0f;
-    const glm::vec3 anchor = ctx.playerPos - glm::vec3{0.0f, height * 0.38f + hopSuppression, 0.0f};
-    game::stepFollowSpline(runtime.quarterAnchorPos, runtime.followVelocity, anchor, rawDt);
-    const glm::vec3 error = anchor - runtime.quarterAnchorPos;
-    const float distance = glm::length(error);
-    if (rawDt > 0.0f && distance > 2.7f)
-    {
-        const glm::vec3 toward = error / distance;
-        runtime.quarterAnchorPos += toward * (distance - 2.7f);
-        runtime.followVelocity -= toward * std::min(0.0f, glm::dot(runtime.followVelocity, toward));
-    }
+    const float height = ctx.airborne && !recoilHop ? std::max(0.0f, ctx.heightAboveGround - 0.85f) : 0.0f;
+    const float blend = 1.0f - std::exp(-2.5f * rawDt);
     runtime.smoothedAirHeight = glm::mix(runtime.smoothedAirHeight, height, blend);
+    const float hopSuppression = recoilHop ? ctx.heightAboveGround * 0.85f : 0.0f;
+    const glm::vec3 anchor = ctx.playerPos - glm::vec3{0.0f, runtime.smoothedAirHeight * 0.38f + hopSuppression, 0.0f};
+    game::stepFollowSpline(runtime.quarterAnchorPos, runtime.followVelocity, anchor, rawDt);
     runtime.smoothedMotionSpread = glm::mix(
-        runtime.smoothedMotionSpread, std::clamp(ctx.planarSpeed * 0.08f, 0.0f, 1.4f), blend);
+        runtime.smoothedMotionSpread, std::clamp(ctx.planarSpeed / 12.0f, 0.0f, 1.0f), blend);
 
-    const glm::vec3 pivot = runtime.quarterAnchorPos + forward * 2.0f + glm::vec3{0.0f, 1.55f, 0.0f};
-    runtime.followEye = pivot - aim * (10.0f + runtime.smoothedAirHeight * 0.22f
-        + runtime.smoothedMotionSpread) + right * 0.9f;
+    const float radius = 12.0f + runtime.smoothedMotionSpread;
+    glm::vec3 pivot = runtime.quarterAnchorPos + forward * 2.0f + glm::vec3{0.0f, 2.4f, 0.0f};
+    // eyeY = pivotY - radius*sin(pitch); at -0.55 and radius 13 the rise is 6.80.
+    pivot.y = std::min(pivot.y, 7.2f + radius * orbit.y);
+    runtime.followEye = runtime.scene.boundFollowEye(pivot - orbit * radius + right * 0.6f, ctx.playerPos);
     runtime.followEye.y = std::max(runtime.followEye.y, 1.25f);
     const glm::vec3 visualAnchor = ctx.playerPos + glm::vec3{0.0f, 2.05f, 0.0f};
     float probeArm = runtime.cameraArmLength;
     runtime.mainCamPos = runtime.scene.fitCamera(visualAnchor, runtime.followEye, probeArm, 0.0f);
+    const glm::vec3 aim = orbitDirection(runtime.aimYaw, runtime.aimPitch);
     runtime.mainCamLookAt = runtime.scene.constrainCameraLook(
         runtime.mainCamPos, runtime.mainCamPos + aim * 22.0f, visualAnchor);
 }
@@ -213,6 +214,8 @@ void resetArenaCamera(Camera& cam)
     g_Runtime.cameraPath.clear();
     g_Runtime.cameraPathTimer = 0.0f;
     g_Runtime.aimPitch = -0.12f;
+    g_Runtime.camYaw = g_Runtime.aimYaw;
+    g_Runtime.camPitch = g_Runtime.aimPitch;
     g_Runtime.pendingZoomDelta = glm::vec2{0.0f};
     g_Runtime.waitForMouseSample = true;
     g_Runtime.smoothedAirHeight = 0.0f;
@@ -248,9 +251,10 @@ void presentArenaCamera(Camera& camera, float renderAlpha, float dt)
     const auto& request = frame.cameraRequest;
     const auto zoom = zoomSpline.sample({pose.pivot, runtime.followEye, request.position}, runtime.cameraBlendPhase);
     frame.zoomAlphaFade = zoom.weight;
-    const glm::vec3 safeEye = runtime.scene.fitCamera(playerAnchor, zoom.value, runtime.cameraArmLength, dt);
+    const glm::vec3 safeEye = runtime.scene.fitCamera(playerAnchor, zoom.value, runtime.cameraArmLength, dt,
+        1.0f - zoom.weight);
     const glm::vec3 wideLook = runtime.scene.constrainCameraLook(
-        safeEye, safeEye + manualAimDirection() * 22.0f, playerAnchor);
+        safeEye, safeEye + orbitDirection(runtime.aimYaw, runtime.aimPitch) * 22.0f, playerAnchor);
     const glm::vec3 tightLook = runtime.scene.constrainCameraLook(safeEye, request.lookAt, playerAnchor);
     const glm::quat wideRotation = game::cameraOrientation(safeEye, wideLook);
     const glm::quat tightRotation = game::cameraOrientation(safeEye, tightLook);

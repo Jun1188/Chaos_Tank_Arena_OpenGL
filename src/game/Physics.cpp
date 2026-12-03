@@ -67,11 +67,20 @@ void applyImpulseAt(const OBB& body, float mass, const glm::vec3& point, const g
 }
 
 bool computeContactResponse(const OBB& first, const ContactMotion& firstMotion,
-    const OBB& second, const ContactMotion& secondMotion, float restitution, ContactResponse& response)
+    const OBB& second, const ContactMotion& secondMotion, float restitution, ContactResponse& response,
+    bool verticalWall)
 {
     const float inverseMassSum = firstMotion.inverseMass + secondMotion.inverseMass;
     if (inverseMassSum <= 0.0f || !contactOBB(first, second, response.normal, response.depth))
         return false;
+
+    if (verticalWall && std::abs(response.normal.y) < 0.70710678f) // cos(45 degrees)
+    {
+        response.normal.y = 0.0f;
+        const float planarLength = glm::length(response.normal);
+        response.normal /= planarLength;
+        response.depth /= planarLength;
+    }
 
     const auto nearestPoint = [](const OBB& box, const glm::vec3& point) {
         glm::vec3 result = box.center;

@@ -588,8 +588,26 @@ float ArenaScene::surfaceHeight(const glm::vec3& position) const
     return surface ? surface->heightAt(position.x, position.z) : 0.0f;
 }
 
+glm::vec3 ArenaScene::boundFollowEye(glm::vec3 eye, const glm::vec3& playerPos) const
+{
+    // The outermost wall centers on each axis enclose the arena in arena.json.
+    const auto& walls = arena_map::walls;
+    if (walls.empty())
+        return eye;
+    const auto [west, east] = std::minmax_element(walls.begin(), walls.end(),
+        [](const auto& a, const auto& b) { return a.x < b.x; });
+    const auto [north, south] = std::minmax_element(walls.begin(), walls.end(),
+        [](const auto& a, const auto& b) { return a.z < b.z; });
+    constexpr float margin = 0.42f + 0.08f;
+    eye.x = std::clamp(eye.x, std::min(playerPos.x, west->x + west->width * 0.5f + margin),
+        std::max(playerPos.x, east->x - east->width * 0.5f - margin));
+    eye.z = std::clamp(eye.z, std::min(playerPos.z, north->z + north->depth * 0.5f + margin),
+        std::max(playerPos.z, south->z - south->depth * 0.5f - margin));
+    return eye;
+}
+
 glm::vec3 ArenaScene::fitCamera(
-    const glm::vec3& anchor, const glm::vec3& desired, float& armLength, float dt) const
+    const glm::vec3& anchor, const glm::vec3& desired, float& armLength, float dt, float wideWeight) const
 {
     constexpr float radius = 0.42f;
     const glm::vec2 arena = mapHalfExtents() - glm::vec2{radius};
@@ -668,8 +686,11 @@ glm::vec3 ArenaScene::fitCamera(
     // Compress immediately; recover the camera arm with a smooth, collision-checked fade.
     if (armLength < 0.0f || safeDistance < armLength)
         armLength = safeDistance;
-    else
-        armLength = glm::mix(armLength, safeDistance, 1.0f - std::exp(-6.0f * dt));
+    else if (safeDistance == length || safeDistance - armLength > 0.20f)
+    {
+        const float recovery = glm::mix(6.0f, 2.2f, wideWeight);
+        armLength = glm::mix(armLength, safeDistance, 1.0f - std::exp(-recovery * dt));
+    }
     return pivot + travel * (armLength / length);
 }
 
@@ -918,6 +939,9 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
             activeAimPoint.z);
     }
 
+    const bool canDrive = playerCanAct && !player_.updateDriveTiltLock();
+    const float driveForward = canDrive ? cmd.moveForward : 0.0f;
+    const float driveRight = canDrive ? cmd.moveRight : 0.0f;
     if (playerCanAct && cmd.explosionToggleRequested)
     {
         if (player_.isAirborne())
@@ -931,7 +955,7 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
         else
         {
             const glm::vec3 aimRightXZ = glm::normalize(glm::cross(aimForwardXZ, glm::vec3{0.0f, 1.0f, 0.0f}));
-            glm::vec3 jumpDir = aimForwardXZ * cmd.moveForward + aimRightXZ * cmd.moveRight;
+            glm::vec3 jumpDir = aimForwardXZ * driveForward + aimRightXZ * driveRight;
             if (glm::dot(jumpDir, jumpDir) < 1e-4f)
                 jumpDir = aimForwardXZ;
             const glm::vec3 launchOrigin = player_.position();
@@ -951,9 +975,7 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
     const float descentSpeed = -player_.velocity().y;
     const bool wasAirborne = player_.isAirborne() && !player_.isInRecoilHop();
     player_.applyDrive(
-        playerCanAct ? cmd.moveForward : 0.0f,
-        playerCanAct ? cmd.moveRight : 0.0f,
-        playerCanAct && cmd.boostActive,
+        driveForward, driveRight, canDrive && cmd.boostActive,
         dt,
         rampNear(player_.position()),
         {},
@@ -1424,7 +1446,7 @@ void ArenaScene::resolveArenaContacts()
             {
                 Physics::ContactResponse contact;
                 if (!Physics::computeContactResponse(tank->contactHull(), tank->contactMotion(),
-                    obstacle, {}, 0.42f, contact))
+                    obstacle, {}, 0.42f, contact, drum == nullptr))
                     continue;
 
                 if (drum && contact.closingSpeed >= drumImpactSpeed)

@@ -18,6 +18,23 @@ float smoothProgress(float t)
     return t * t * (3.0f - 2.0f * t);
 }
 
+constexpr float kMaxHullSpin = 6.0f;
+
+// The relative quaternion keeps sub-milliradian gaps measurable in float.
+float rotationGap(const glm::quat& from, const glm::quat& to)
+{
+    const glm::quat delta = glm::conjugate(from) * to;
+    return 2.0f * std::atan2(glm::length(glm::vec3{delta.x, delta.y, delta.z}), std::abs(delta.w));
+}
+
+glm::quat limitedSlerp(const glm::quat& from, const glm::quat& to, float weight, float budgetRad)
+{
+    const float gap = rotationGap(from, to);
+    if (gap == 0.0f || budgetRad <= 0.0f)
+        return from;
+    return glm::normalize(glm::slerp(from, to, std::min(weight, budgetRad / gap)));
+}
+
 float barrelReturnWeight(float t)
 {
     const float phase = glm::pi<float>() * 1.8f * t;
@@ -58,7 +75,7 @@ glm::mat4 makePartDrawMatrix(const glm::mat4& partWorld, const glm::vec3& localO
 void resolveRampSideAndBackWalls(
     glm::vec3& pos,
     glm::vec3& vel,
-    const glm::vec3& prevPos,
+    float previousBottomY,
     bool wasOnRamp,
     float radiusXZ,
     const RampSurface* ramp)
@@ -79,7 +96,7 @@ void resolveRampSideAndBackWalls(
     const float deckY = ramp->heightAt(sampleX, sampleZ);
 
     // Allow smooth entry from the low front lip or landing onto the deck from above.
-    if (deckY <= 0.45f || prevPos.y + 0.35f >= deckY)
+    if (deckY <= 0.45f || previousBottomY + 0.35f >= deckY)
         return;
 
     const float penLeft = pos.x - minX;
@@ -218,6 +235,7 @@ void TankEntity::reset(EntityId id, const glm::vec3& groundPos, float bodyYawRad
     hullAlignStartRot_ = curr_.bodyRot;
     driveBasisYaw_ = curr_.bodyYaw;
     recoilSlideVelXZ_ = glm::vec3{0.0f};
+    driveTiltLocked_ = false;
     boostBlend_ = 0.0f;
 }
 
@@ -487,6 +505,16 @@ void TankEntity::applyContactImpulse(const glm::vec3& point, const glm::vec3& im
     }
 }
 
+bool TankEntity::updateDriveTiltLock()
+{
+    const float upY = (curr_.bodyRot * glm::vec3{0.0f, 1.0f, 0.0f}).y;
+    if (upY <= 0.35f)
+        driveTiltLocked_ = true;
+    else if (upY >= 0.70f && !groundRollActive_ && !recoilSettleActive_ && !hullAlignActive_)
+        driveTiltLocked_ = false;
+    return driveTiltLocked_;
+}
+
 void TankEntity::applyDrive(
     float moveForwardInput,
     float moveRightInput,
@@ -503,8 +531,10 @@ void TankEntity::applyDrive(
     const glm::vec3 previousPos = curr_.bodyPos;
     const float previousYaw = curr_.bodyYaw;
 
+    const float previousBottomY = previousPos.y - minBodyYAboveSurface(curr_.bodyRot, spec_);
+
     const float boostTarget = boostActive ? 1.0f : 0.0f;
-    boostBlend_ += (boostTarget - boostBlend_) * std::clamp(dt * (boostActive ? 10.0f : 7.0f), 0.0f, 1.0f);
+    boostBlend_ += (boostTarget - boostBlend_) * (1.0f - std::exp(-(boostActive ? 7.0f : 5.0f) * dt));
     const float effectiveMoveSpeed = spec_.moveSpeed * glm::mix(1.0f, spec_.boostSpeedMultiplier, boostBlend_);
 
     // AI uses the hull home basis. Player movement follows the live mouse direction.
@@ -537,17 +567,29 @@ void TankEntity::applyDrive(
         hullAlignActive_ = false;
     }
 
+    const bool manualAlignment = hullAlignActive_;
+    const float rotationBudget = kMaxHullSpin * dt;
+    if (manualAlignment)
+    {
+        hullAlignElapsed_ += dt;
+        const float u = std::min(hullAlignElapsed_ / hullAlignDuration_, 1.0f);
+        const float weight = smoothProgress(u);
+        const glm::quat end = buildBodyRotation(hullAlignTargetYaw_, 0.0f);
+        const glm::quat goal = glm::normalize(glm::slerp(hullAlignStartRot_, end, weight));
+        curr_.angularVel = glm::vec3{0.0f};
+        curr_.bodyYaw = lerpAngle(hullAlignStartYaw_, hullAlignTargetYaw_, weight);
+        curr_.bodyRot = limitedSlerp(curr_.bodyRot, goal, 1.0f, rotationBudget);
+        if (u >= 1.0f && rotationGap(curr_.bodyRot, end) < 0.001f)
+            hullAlignActive_ = false;
+    }
+
+    const float spin = glm::length(curr_.angularVel);
+    if (spin > kMaxHullSpin)
+        curr_.angularVel *= kMaxHullSpin / spin;
+
     if (!curr_.airborne)
     {
-        if (hullAlignActive_)
-        {
-            hullAlignElapsed_ += dt;
-            const float u = std::clamp(hullAlignElapsed_ / std::max(hullAlignDuration_, 1e-4f), 0.0f, 1.0f);
-            const float inv = 1.0f - u;
-            const float ease = 1.0f - inv * inv * inv;
-            curr_.bodyYaw = lerpAngle(hullAlignStartYaw_, hullAlignTargetYaw_, ease);
-        }
-        else if (moveInputLen > 1e-4f)
+        if (!manualAlignment && moveInputLen > 1e-4f)
         {
             const glm::vec3 hullForward = playerForwardXZ ? basisFwd : moveDirXZ;
             const float desiredYaw = std::atan2(-hullForward.x, -hullForward.z);
@@ -569,7 +611,7 @@ void TankEntity::applyDrive(
 
         const bool wasOnRamp = curr_.onRamp;
         const float bodyRadius = std::min(spec_.bodyHalfExtents.x, spec_.bodyHalfExtents.z);
-        resolveRampSideAndBackWalls(candidatePos, groundVel, previousPos, wasOnRamp, bodyRadius, ramp);
+        resolveRampSideAndBackWalls(candidatePos, groundVel, previousBottomY, wasOnRamp, bodyRadius, ramp);
         resolveSolidObstacles(candidatePos, groundVel, curr_.bodyRot, solidObstacles, spec_);
         candidatePos.x = std::clamp(candidatePos.x, -arenaHalfExtents.x, arenaHalfExtents.x);
         candidatePos.z = std::clamp(candidatePos.z, -arenaHalfExtents.y, arenaHalfExtents.y);
@@ -600,7 +642,6 @@ void TankEntity::applyDrive(
             recoilHopActive_ = false;
             groundRollActive_ = false;
             recoilSettleActive_ = false;
-            hullAlignActive_ = false;
             airRecoilCount_ = 0;
             landingStartHeight_ = landingAlignment_ = 0.0f;
             tookOffThisTick_ = true;
@@ -614,23 +655,10 @@ void TankEntity::applyDrive(
             const float targetPitch = finalOnRamp
                 ? (ramp->slopePitchRad() * glm::dot(forwardXZ, glm::vec3{0.0f, 0.0f, -1.0f}))
                 : dashLean;
-            curr_.bodyPitch += (targetPitch - curr_.bodyPitch) * std::clamp(dt * 12.0f, 0.0f, 1.0f);
+            curr_.bodyPitch += (targetPitch - curr_.bodyPitch) * (1.0f - std::exp(-7.0f * dt));
             const glm::quat targetRot = buildBodyRotation(curr_.bodyYaw, curr_.bodyPitch);
 
-            if (hullAlignActive_)
-            {
-                const float u = std::clamp(hullAlignElapsed_ / std::max(hullAlignDuration_, 1e-4f), 0.0f, 1.0f);
-                const float inv = 1.0f - u;
-                const float ease = 1.0f - inv * inv * inv;
-                curr_.angularVel = glm::vec3{0.0f};
-                curr_.bodyRot = glm::normalize(glm::slerp(hullAlignStartRot_, targetRot, ease));
-                if (u >= 1.0f)
-                {
-                    curr_.bodyRot = targetRot;
-                    hullAlignActive_ = false;
-                }
-            }
-            else if (groundRollActive_)
+            if (!manualAlignment && groundRollActive_)
             {
                 const float angSpeed = glm::length(curr_.angularVel);
                 if (angSpeed > 0.35f)
@@ -648,25 +676,22 @@ void TankEntity::applyDrive(
                     recoilSettleActive_ = true;
                 }
             }
-            else if (recoilSettleActive_)
+            else if (!manualAlignment && recoilSettleActive_)
             {
-                // Smooth logarithmic ease back to flat upright neutral pose with zero floor penetration.
+                // Follow the landing curve within the same angular speed limit as free rotation.
                 recoilSettleElapsed_ += dt;
                 const float u = std::clamp(recoilSettleElapsed_ / std::max(recoilSettleDuration_, 1e-4f), 0.0f, 1.0f);
-                const float smoothU = u * u * (3.0f - 2.0f * u);
-                constexpr float kLogK = 4.0f;
-                const float logAlpha = std::log1p(kLogK * smoothU) / std::log1p(kLogK);
-                curr_.bodyRot = glm::normalize(glm::slerp(recoilStartRot_, targetRot, logAlpha));
-                if (u >= 1.0f)
+                const glm::quat goal = glm::normalize(glm::slerp(recoilStartRot_, targetRot, smoothProgress(u)));
+                curr_.bodyRot = limitedSlerp(curr_.bodyRot, goal, 1.0f, rotationBudget);
+                if (u >= 1.0f && rotationGap(curr_.bodyRot, targetRot) < 0.001f)
                 {
-                    curr_.bodyRot = targetRot;
                     recoilSettleActive_ = false;
                 }
             }
-            else
+            else if (!manualAlignment)
             {
                 curr_.angularVel = glm::vec3{0.0f};
-                curr_.bodyRot = glm::normalize(glm::slerp(curr_.bodyRot, targetRot, std::clamp(dt * 12.0f, 0.0f, 1.0f)));
+                curr_.bodyRot = limitedSlerp(curr_.bodyRot, targetRot, 1.0f - std::exp(-8.0f * dt), rotationBudget);
             }
 
             const float minClearance = minBodyYAboveSurface(curr_.bodyRot, spec_);
@@ -709,33 +734,19 @@ void TankEntity::applyDrive(
 
     curr_.bodyPos += curr_.velocity * dt;
     const float bodyRadius = std::min(spec_.bodyHalfExtents.x, spec_.bodyHalfExtents.z);
-    resolveRampSideAndBackWalls(curr_.bodyPos, curr_.velocity, previousPos, false, bodyRadius, ramp);
+    resolveRampSideAndBackWalls(curr_.bodyPos, curr_.velocity, previousBottomY, false, bodyRadius, ramp);
     resolveSolidObstacles(curr_.bodyPos, curr_.velocity, curr_.bodyRot, solidObstacles, spec_, 0.24f);
     curr_.bodyPos.x = std::clamp(curr_.bodyPos.x, -arenaHalfExtents.x, arenaHalfExtents.x);
     curr_.bodyPos.z = std::clamp(curr_.bodyPos.z, -arenaHalfExtents.y, arenaHalfExtents.y);
 
-    if (hullAlignActive_)
-    {
-        hullAlignElapsed_ += dt;
-        const float u = std::clamp(hullAlignElapsed_ / std::max(hullAlignDuration_, 1e-4f), 0.0f, 1.0f);
-        const float inv = 1.0f - u;
-        const float ease = 1.0f - inv * inv * inv;
-        curr_.angularVel = glm::vec3{0.0f};
-        curr_.bodyYaw = lerpAngle(hullAlignStartYaw_, hullAlignTargetYaw_, ease);
-        const glm::quat airTargetRot = buildBodyRotation(curr_.bodyYaw, 0.0f);
-        curr_.bodyRot = glm::normalize(glm::slerp(hullAlignStartRot_, airTargetRot, ease));
-        if (u >= 1.0f)
-        {
-            curr_.bodyRot = airTargetRot;
-            hullAlignActive_ = false;
-        }
-    }
-    else
+    float freeRotation = 0.0f;
+    if (!manualAlignment)
     {
         const float angSpeed = glm::length(curr_.angularVel);
         if (angSpeed > 1e-4f)
         {
-            const glm::quat stepRot = glm::angleAxis(angSpeed * dt, curr_.angularVel / angSpeed);
+            freeRotation = std::min(angSpeed * dt, rotationBudget);
+            const glm::quat stepRot = glm::angleAxis(freeRotation, curr_.angularVel / angSpeed);
             curr_.bodyRot = glm::normalize(curr_.bodyRot * stepRot);
             curr_.angularVel *= std::exp((recoilHopActive_ ? -2.8f : -0.85f) * dt);
         }
@@ -746,7 +757,7 @@ void TankEntity::applyDrive(
     const float heightNow = std::max(0.0f, curr_.bodyPos.y - (surfaceBelow + minClearanceNow));
 
     // Begin reducing free rotation at the apex. Contact height still comes from the rotating hull.
-    if (!hullAlignActive_ && curr_.velocity.y <= 0.0f)
+    if (!manualAlignment && curr_.velocity.y <= 0.0f)
     {
         if (landingStartHeight_ == 0.0f)
         {
@@ -757,18 +768,17 @@ void TankEntity::applyDrive(
         }
 
         const float descent = 1.0f - std::clamp(heightNow / landingStartHeight_, 0.0f, 1.0f);
-        // Keep a small residual angle at contact when the ground arrives early, such as at a ramp lip.
-        const float alignment = std::max(landingAlignment_, 0.94f * smoothProgress(descent));
-        const float blend = (alignment - landingAlignment_) / (1.0f - landingAlignment_);
-        landingAlignment_ = alignment;
-        curr_.angularVel *= std::exp(-8.0f * landingAlignment_ * dt);
+        landingAlignment_ = std::max(landingAlignment_, smoothProgress(descent));
+        const float blend = 1.0f - std::exp(-3.0f * landingAlignment_ * dt);
+        curr_.angularVel *= std::exp(-4.0f * landingAlignment_ * dt);
 
         const glm::vec3 yawFwd{-std::sin(curr_.bodyYaw), 0.0f, -std::cos(curr_.bodyYaw)};
         const float landingSlopePitch = ramp && ramp->containsXZ(curr_.bodyPos.x, curr_.bodyPos.z)
             ? ramp->slopePitchRad() * glm::dot(yawFwd, glm::vec3{0.0f, 0.0f, -1.0f})
             : 0.0f;
         const glm::quat uprightRot = buildBodyRotation(curr_.bodyYaw, landingSlopePitch);
-        curr_.bodyRot = glm::normalize(glm::slerp(curr_.bodyRot, uprightRot, blend));
+        curr_.bodyRot = limitedSlerp(curr_.bodyRot, uprightRot, blend,
+            std::min(2.5f * dt, rotationBudget - freeRotation));
     }
 
     const float landingY = surfaceBelow + minBodyYAboveSurface(curr_.bodyRot, spec_);
@@ -780,7 +790,7 @@ void TankEntity::applyDrive(
 
     if (curr_.bodyPos.y <= landingY + 1e-4f && curr_.velocity.y <= 0.0f)
     {
-        resolveRampSideAndBackWalls(curr_.bodyPos, curr_.velocity, previousPos, false, bodyRadius, ramp);
+        resolveRampSideAndBackWalls(curr_.bodyPos, curr_.velocity, previousBottomY, false, bodyRadius, ramp);
         resolveSolidObstacles(curr_.bodyPos, curr_.velocity, curr_.bodyRot, solidObstacles, spec_);
         curr_.bodyPos.x = std::clamp(curr_.bodyPos.x, -arenaHalfExtents.x, arenaHalfExtents.x);
         curr_.bodyPos.z = std::clamp(curr_.bodyPos.z, -arenaHalfExtents.y, arenaHalfExtents.y);
@@ -800,7 +810,7 @@ void TankEntity::applyDrive(
         // Continuous, zero-snap smooth settle from landing orientation to flat neutral pose.
         recoilStartRot_ = curr_.bodyRot;
         recoilSettleElapsed_ = 0.0f;
-        recoilSettleActive_ = true;
+        recoilSettleActive_ = !manualAlignment;
     }
 }
 
