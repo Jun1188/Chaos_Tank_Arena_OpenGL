@@ -94,7 +94,12 @@ using shared::PreviewLineItem;
 
 using shared::PreviewTankItem;
 
-struct PreviewFrame : shared::RenderFrameSnapshot {};
+struct PreviewFrame : shared::RenderFrameSnapshot
+{
+    // 0..1 strength of the player's own grounded drive input this tick (0 while locked, airborne or idle).
+    // Gates the player afterimage so knockback, flips and blasts do not smear the hull.
+    float playerDriveInput{0.0f};
+};
 
 struct AimCameraContext
 {
@@ -210,6 +215,7 @@ private:
     std::uint32_t totalTargetHits_{0};
     shared::MatchOutcome matchOutcome_{shared::MatchOutcome::Playing};
     bool debugOverlay_{false};
+    float playerDriveInput_{0.0f};
     friend void runCp04UnitChecks();
     friend void runCp05UnitChecks();
 };

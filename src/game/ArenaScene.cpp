@@ -508,6 +508,7 @@ void ArenaScene::reset(shared::MatchOutcome initialOutcome)
         + glm::vec3{0.0f, 1.35f, 0.0f};
     player_.aimAt(worldAimPoint_, true);
     totalTargetHits_ = 0;
+    playerDriveInput_ = 0.0f;
     matchOutcome_ = initialOutcome;
     displayedColliders_ = gatherColliders(false, 0.0f);
 
@@ -943,6 +944,9 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
     const bool canDrive = playerCanAct && !player_.updateDriveTiltLock();
     const float driveForward = canDrive ? cmd.moveForward : 0.0f;
     const float driveRight = canDrive ? cmd.moveRight : 0.0f;
+    playerDriveInput_ = player_.isAirborne()
+        ? 0.0f
+        : std::clamp(std::sqrt(driveForward * driveForward + driveRight * driveRight), 0.0f, 1.0f);
     if (playerCanAct && cmd.explosionToggleRequested)
     {
         if (player_.isAirborne())
@@ -1610,6 +1614,7 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
     const auto aim = breechBlock.hit ? breechBlock
         : Physics::traceSegment(muzzle.barrelHingeWorld, end, displayedColliders_, player_.id());
     frame.hasImpact = aim.hit;
+    frame.playerDriveInput = playerDriveInput_;
     frame.impactPoint = aim.hit ? aim.point : end;
     frame.canHitEnemy = aim.hit && findAliveEnemy(aim.entityId);
     frame.aimBlockedByWall = aim.part == PartKind::Wall;

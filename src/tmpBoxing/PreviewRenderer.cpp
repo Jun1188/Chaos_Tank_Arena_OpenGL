@@ -151,6 +151,10 @@ void PreviewRenderer::recordPlayerMotion(const game::PreviewFrame& frame, float 
     if (player == frame.tanks.end())
         return;
     motionTime_ += dt;
+    // Fade in quickly when the player drives, fade out more slowly when input stops (no pop).
+    const float target = std::clamp(frame.playerDriveInput, 0.0f, 1.0f);
+    const float rate = target > controlBlend_ ? 12.0f : 6.0f;
+    controlBlend_ += (target - controlBlend_) * (1.0f - std::exp(-rate * dt));
     if (!playerMotion_.empty() && motionTime_ - playerMotion_.back().time < 0.008f)
         return;
     playerMotion_.push_back({player->pose, motionTime_});
@@ -301,7 +305,8 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
     }
 
     // Blend into the existing Bloom HDR scene. Depth rejects hidden samples and the HUD comes later.
-    if (tankGlbReady && playerMotion_.size() > 1 && frame.matchOutcome == shared::MatchOutcome::Playing)
+    if (tankGlbReady && playerMotion_.size() > 1 && controlBlend_ > 0.02f
+        && frame.matchOutcome == shared::MatchOutcome::Playing)
     {
         const auto& now = playerMotion_.back().pose;
         const float lock = frame.hasZoomSubject ? frame.zoomAlphaFade : 0.0f;
@@ -319,7 +324,8 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
             const float shift = glm::distance(glm::vec3{past->pose.bodyWorld[3]}, glm::vec3{now.bodyWorld[3]});
             const float turn = 1.0f - glm::dot(glm::vec3{past->pose.bodyWorld[2]}, glm::vec3{now.bodyWorld[2]});
             const float roll = 1.0f - glm::dot(glm::vec3{past->pose.bodyWorld[1]}, glm::vec3{now.bodyWorld[1]});
-            const float strength = std::clamp((shift - 0.13f) * 0.68f + (turn + roll) * 2.6f, 0.0f, 1.0f);
+            const float strength = controlBlend_
+                * std::clamp((shift - 0.13f) * 0.68f + (turn + roll) * 2.6f, 0.0f, 1.0f);
             if (strength > 0.03f)
                 tankModel_->draw(past->pose, motionTint, view, projection,
                     (0.22f - age * 1.55f) * strength, TankRenderFilter::All, lock * 0.34f);
