@@ -96,6 +96,7 @@ enum class BoxModelKind : std::uint8_t
     DebrisWood,
     DebrisConcrete,
     DebrisMetal,
+    FloorTile, // arena floor slab; the renderer tiles the Meshy floor tile over its top face
 };
 
 struct PreviewBoxItem

@@ -105,6 +105,7 @@ public:
         float tumbleRate, float lockSeconds);
     // True for the whole launch arc (until landing), not only while air control is locked.
     bool isComicLaunched() const { return curr_.airborne && comicFlight_; }
+    bool isWallRiding() const { return curr_.airborne && wallRiding_; }
     void applyContactImpulse(const glm::vec3& point, const glm::vec3& impulse, bool applyTorque);
     void separateContact(const glm::vec3& displacement, const RampSurface* ramp, const glm::vec2& arenaHalfExtents);
     glm::vec3 contactVelocity() const;
@@ -188,6 +189,11 @@ private:
     float launchLock_{0.0f};
     bool comicFlight_{false};
     float bankRoll_{0.0f}; // smoothed lean into turns (rad, about the hull's forward axis)
+    bool wallRiding_{false};
+    float wallRideTime_{0.0f};
+    float wallContactGap_{0.0f};
+    glm::vec3 wallNormal_{0.0f, 0.0f, 1.0f};
+    void updateWallRide(const glm::vec3& pushOut, const glm::vec3& moveDirXZ, float moveInputLen, float dt);
     std::mt19937 rng_{std::random_device{}()};
 };
 } // namespace game

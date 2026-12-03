@@ -51,6 +51,7 @@ private:
     std::unique_ptr<SandTankModel> barricadeModel_{};
     std::unique_ptr<SandTankModel> rampModel_{};
     std::unique_ptr<SandTankModel> laneMarkerModel_{};
+    std::unique_ptr<SandTankModel> floorTileModel_{};
     std::unique_ptr<SandTankModel> debrisWoodModel_{};
     std::unique_ptr<SandTankModel> debrisConcreteModel_{};
     std::unique_ptr<SandTankModel> debrisMetalModel_{};

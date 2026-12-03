@@ -1928,7 +1928,8 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
             drum.solid() ? shared::BoxModelKind::BarrelIntact : shared::BoxModelKind::BarrelDamaged});
     }
     const OBB barricadeOBB = barricade_.toOBB(alpha);
-    frame.boxes.push_back({makeOBBDrawMatrix(floorBox_), glm::vec3{0.22f, 0.25f, 0.29f}, false, false, true, floorBox_.center, 0.0f});
+    frame.boxes.push_back({makeOBBDrawMatrix(floorBox_), glm::vec3{0.22f, 0.25f, 0.29f}, false, false, true, floorBox_.center, 0.0f,
+        shared::BoxModelKind::FloorTile});
     for (const auto& ramp : ramps_)
     {
         frame.boxes.push_back({makeOBBDrawMatrix(ramp.deck), {0.76f, 0.56f, 0.22f}, false, false, false,

@@ -241,6 +241,8 @@ void TankEntity::reset(EntityId id, const glm::vec3& groundPos, float bodyYawRad
     launchLock_ = 0.0f;
     comicFlight_ = false;
     bankRoll_ = 0.0f;
+    wallRiding_ = false;
+    wallRideTime_ = wallContactGap_ = 0.0f;
 }
 
 void TankEntity::teleport(const glm::vec3& groundPos)
@@ -483,6 +485,67 @@ void TankEntity::applyComicLaunch(const glm::vec3& awayDir, float horizontalSpee
     comicFlight_ = true;
 }
 
+// Wall ride: while flying from a comic launch, steering into a wall sticks the hull to it and
+// carries it along the face with low gravity. Releasing input, losing the wall or running out of
+// time kicks the hull off the wall (a small wall jump).
+void TankEntity::updateWallRide(const glm::vec3& pushOut, const glm::vec3& moveDirXZ, float moveInputLen, float dt)
+{
+    constexpr float kMaxRide = 1.4f;       // seconds on one wall
+    constexpr float kContactGrace = 0.12f; // tolerate a tick or two without contact
+    constexpr float kRideSpeed = 14.0f;    // minimum speed along the wall
+    const glm::vec3 push{pushOut.x, 0.0f, pushOut.z};
+    const float pushLength = glm::length(push);
+    const bool touching = pushLength > 1e-4f;
+    if (touching)
+        wallNormal_ = push / pushLength;
+    const bool steering = moveInputLen > 0.1f;
+
+    if (!wallRiding_)
+    {
+        if (!(comicFlight_ && touching && steering && spec_.comicManeuvers))
+            return;
+        wallRiding_ = true;
+        wallRideTime_ = 0.0f;
+        wallContactGap_ = 0.0f;
+        launchLock_ = 0.0f;
+    }
+
+    wallRideTime_ += dt;
+    wallContactGap_ = touching ? 0.0f : wallContactGap_ + dt;
+    if (!steering || wallContactGap_ > kContactGrace || wallRideTime_ > kMaxRide)
+    {
+        wallRiding_ = false;
+        curr_.velocity += wallNormal_ * 7.0f + glm::vec3{0.0f, 5.5f, 0.0f};
+        // Kick-off tumble away from the wall keeps the exaggerated feel.
+        curr_.angularVel = glm::inverse(curr_.bodyRot)
+            * glm::normalize(glm::cross(glm::vec3{0.0f, 1.0f, 0.0f}, wallNormal_)) * 2.8f;
+        return;
+    }
+
+    // Run along the wall in the steered direction (the wall-facing part of the input is dropped).
+    glm::vec3 along = moveDirXZ - wallNormal_ * glm::dot(moveDirXZ, wallNormal_);
+    if (glm::length(along) < 1e-3f)
+    {
+        const glm::vec3 horizontal{curr_.velocity.x, 0.0f, curr_.velocity.z};
+        along = horizontal - wallNormal_ * glm::dot(horizontal, wallNormal_);
+    }
+    along = glm::length(along) > 1e-3f ? glm::normalize(along) : glm::cross(wallNormal_, glm::vec3{0.0f, 1.0f, 0.0f});
+    const float speed = std::max(kRideSpeed, glm::dot(curr_.velocity, along));
+    // Early ride climbs a little, then the arc sags under a quarter of normal gravity.
+    const float climb = wallRideTime_ < 0.35f ? 3.0f : curr_.velocity.y - spec_.gravity * 0.25f * dt;
+    curr_.velocity = along * speed - wallNormal_ * 1.5f + glm::vec3{0.0f, std::max(climb, -4.0f), 0.0f};
+    curr_.angularVel = glm::vec3{0.0f};
+
+    // Tracks face the wall: hull up tilts away from it, nose points along the run.
+    const glm::vec3 forward = along;
+    glm::vec3 up = glm::normalize(wallNormal_ * 0.9f + glm::vec3{0.0f, 0.45f, 0.0f});
+    const glm::vec3 right = glm::normalize(glm::cross(forward, up));
+    up = glm::cross(right, forward);
+    const glm::quat rideRot = glm::quat_cast(glm::mat3{right, up, -forward});
+    curr_.bodyRot = glm::normalize(glm::slerp(curr_.bodyRot, rideRot, 1.0f - std::exp(-14.0f * dt)));
+    curr_.bodyYaw = std::atan2(-forward.x, -forward.z);
+}
+
 glm::vec3 TankEntity::contactVelocity() const
 {
     if (curr_.airborne)
@@ -580,6 +643,7 @@ void TankEntity::applyDrive(
     launchLock_ = std::max(0.0f, launchLock_ - dt);
     if (!curr_.airborne)
     {
+        wallRiding_ = false;
         // Any grounding path (landing, teleport, ramp) ends the launch arc and its control lock.
         comicFlight_ = false;
         launchLock_ = 0.0f;
@@ -795,12 +859,14 @@ void TankEntity::applyDrive(
     curr_.bodyPos += curr_.velocity * dt;
     const float bodyRadius = std::min(spec_.bodyHalfExtents.x, spec_.bodyHalfExtents.z);
     resolveRampSideAndBackWalls(curr_.bodyPos, curr_.velocity, previousBottomY, false, bodyRadius, ramp);
+    const glm::vec3 beforeSolids = curr_.bodyPos;
     resolveSolidObstacles(curr_.bodyPos, curr_.velocity, curr_.bodyRot, solidObstacles, spec_, 0.24f);
     curr_.bodyPos.x = std::clamp(curr_.bodyPos.x, -arenaHalfExtents.x, arenaHalfExtents.x);
     curr_.bodyPos.z = std::clamp(curr_.bodyPos.z, -arenaHalfExtents.y, arenaHalfExtents.y);
+    updateWallRide(curr_.bodyPos - beforeSolids, moveDirXZ, moveInputLen, dt);
 
     float freeRotation = 0.0f;
-    if (!manualAlignment)
+    if (!manualAlignment && !wallRiding_)
     {
         const float angSpeed = glm::length(curr_.angularVel);
         if (angSpeed > 1e-4f)
@@ -817,7 +883,7 @@ void TankEntity::applyDrive(
     const float heightNow = std::max(0.0f, curr_.bodyPos.y - (surfaceBelow + minClearanceNow));
 
     // Begin reducing free rotation at the apex. Contact height still comes from the rotating hull.
-    if (!manualAlignment && curr_.velocity.y <= 0.0f)
+    if (!manualAlignment && !wallRiding_ && curr_.velocity.y <= 0.0f)
     {
         if (landingStartHeight_ == 0.0f)
         {

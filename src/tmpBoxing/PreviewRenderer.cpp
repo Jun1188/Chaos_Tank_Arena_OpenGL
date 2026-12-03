@@ -58,6 +58,9 @@ glm::mat4 heavyHoverWorld(const shared::TankPose& pose)
     return world;
 }
 
+// Root-node size of assets/props/floor-tile-desert.glb (square tile, bottom-center origin).
+constexpr glm::vec3 kFloorTileDims{1.0f, 0.1f, 1.0f};
+
 bool isWallKind(shared::BoxModelKind kind)
 {
     return kind == shared::BoxModelKind::WallFort || kind == shared::BoxModelKind::WallCover;
@@ -165,6 +168,7 @@ bool PreviewRenderer::init()
     (void)rotateY90;
     // Chevron points +Z in the file; the lane marks point -Z.
     loadProp(laneMarkerModel_, "assets/props/lane-marker-chevron.glb", rotateY180 * unitCubeFromProp({0.833f, 0.153f, 1.0f}));
+    loadProp(floorTileModel_, "assets/props/floor-tile-desert.glb", unitCubeFromProp(kFloorTileDims));
     loadProp(debrisWoodModel_, "assets/props/debris-wood.glb", unitCubeFromCenteredProp({1.0f, 0.191f, 0.35f}));
     loadProp(debrisConcreteModel_, "assets/props/debris-concrete.glb", unitCubeFromCenteredProp({1.0f, 0.706f, 0.824f}));
     loadProp(debrisMetalModel_, "assets/props/debris-metal.glb", unitCubeFromCenteredProp({1.0f, 1.0f, 0.153f}));
@@ -209,6 +213,7 @@ SandTankModel* PreviewRenderer::propModelFor(shared::BoxModelKind kind) const
     case shared::BoxModelKind::Barricade: return ready(barricadeModel_);
     case shared::BoxModelKind::Ramp: return ready(rampModel_);
     case shared::BoxModelKind::LaneMarker: return ready(laneMarkerModel_);
+    case shared::BoxModelKind::FloorTile: return ready(floorTileModel_);
     case shared::BoxModelKind::DebrisWood: return ready(debrisWoodModel_);
     case shared::BoxModelKind::DebrisConcrete: return ready(debrisConcreteModel_);
     case shared::BoxModelKind::DebrisMetal: return ready(debrisMetalModel_);
@@ -222,6 +227,29 @@ bool PreviewRenderer::drawPropItem(
     SandTankModel* model = propModelFor(box.modelKind);
     if (!model)
         return false;
+    if (box.modelKind == shared::BoxModelKind::FloorTile)
+    {
+        // Lay ~8 m tiles over the slab's top face; each tile is a thin layer flush with y = top.
+        const float width = glm::length(glm::vec3{box.worldMatrix[0]});
+        const float slab = glm::length(glm::vec3{box.worldMatrix[1]});
+        const float depth = glm::length(glm::vec3{box.worldMatrix[2]});
+        constexpr float kTileSize = 8.0f;
+        constexpr float kTileThickness = 0.35f;
+        const int countX = std::max(1, static_cast<int>(std::lround(width / kTileSize)));
+        const int countZ = std::max(1, static_cast<int>(std::lround(depth / kTileSize)));
+        const float layer = std::min(1.0f, kTileThickness / std::max(slab, 1e-3f));
+        for (int ix = 0; ix < countX; ++ix)
+            for (int iz = 0; iz < countZ; ++iz)
+            {
+                const glm::vec3 offset{-0.5f + (ix + 0.5f) / countX, 0.5f - 0.5f * layer, -0.5f + (iz + 0.5f) / countZ};
+                // Quarter-turn alternate tiles so repeats are less obvious.
+                const glm::mat4 local = glm::translate(glm::mat4{1.0f}, offset)
+                    * glm::scale(glm::mat4{1.0f}, glm::vec3{1.0f / countX, layer, 1.0f / countZ})
+                    * glm::rotate(glm::mat4{1.0f}, glm::half_pi<float>() * static_cast<float>((ix * 3 + iz) % 4), glm::vec3{0.0f, 1.0f, 0.0f});
+                model->drawStatic(box.worldMatrix * local, glm::vec3{1.0f}, view, projection, alpha);
+            }
+        return true;
+    }
     if (!isWallKind(box.modelKind))
     {
         model->drawStatic(box.worldMatrix, glm::vec3{1.0f}, view, projection, alpha);
@@ -606,6 +634,7 @@ void PreviewRenderer::shutdown()
     debrisMetalModel_.reset();
     debrisConcreteModel_.reset();
     debrisWoodModel_.reset();
+    floorTileModel_.reset();
     laneMarkerModel_.reset();
     rampModel_.reset();
     barricadeModel_.reset();
