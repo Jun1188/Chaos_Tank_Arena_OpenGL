@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <limits>
@@ -18,6 +19,16 @@ namespace
 constexpr float kFloorHalfThickness = 0.25f;
 constexpr float kDrumPrimeSeconds = 0.13f;
 constexpr float kDrumBlastSeconds = 0.36f;
+const glm::vec3 kDrumHalfExtents{0.62f, 0.85f, 0.62f};
+
+TankSpec makeArenaEnemySpec()
+{
+    TankSpec spec = makeHoverEnemySpec();
+    spec.maxHp = 75;
+    spec.projectileDamage = 10;
+    spec.fireCooldownSec = 2.4f;
+    return spec;
+}
 
 std::string_view partName(PartKind part)
 {
@@ -471,10 +482,7 @@ void ArenaScene::reset(shared::MatchOutcome initialOutcome)
     player_.reset(playerId, spawnPosition(start.x, start.z), glm::radians(start.degrees), makeSandTankSpec());
 
     enemies_.clear();
-    TankSpec enemySpec = makeHoverEnemySpec();
-    enemySpec.maxHp = 75;
-    enemySpec.projectileDamage = 10;
-    enemySpec.fireCooldownSec = 2.4f;
+    const TankSpec enemySpec = makeArenaEnemySpec();
     for (const auto& record : arena_map::enemies)
     {
         std::vector<glm::vec3> patrol;
@@ -496,7 +504,7 @@ void ArenaScene::reset(shared::MatchOutcome initialOutcome)
     for (const auto& position : arena_map::barrels)
     {
         const glm::vec3 center = spawnPosition(position.x, position.z) + glm::vec3{0.0f, 0.85f, 0.0f};
-        drums_.push_back({nextEntityId_++, {center, glm::mat3{1.0f}, {0.62f, 0.85f, 0.62f}}});
+        drums_.push_back({nextEntityId_++, {center, glm::mat3{1.0f}, kDrumHalfExtents}});
     }
     projectiles_.clear();
     effects_.clear();
@@ -510,6 +518,7 @@ void ArenaScene::reset(shared::MatchOutcome initialOutcome)
     player_.aimAt(worldAimPoint_, true);
     totalTargetHits_ = 0;
     playerDriveInput_ = 0.0f;
+    editorSelectedId_ = kInvalidEntityId;
     ++stateRevision_;
     matchOutcome_ = initialOutcome;
     displayedColliders_ = gatherColliders(false, 0.0f);
@@ -1861,6 +1870,19 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
             shared::BoxModelKind::ProjectileFallback});
     }
 
+    // Live editor selection: magenta beacon and ground square (visible without the debug overlay).
+    glm::vec3 selectedPos{};
+    if (editorSelectedId_ != kInvalidEntityId && editorEntityPosition(editorSelectedId_, selectedPos))
+    {
+        const glm::vec3 color{1.0f, 0.2f, 0.85f};
+        const glm::vec3 ground = editorGroundPoint(selectedPos) + glm::vec3{0.0f, 0.03f, 0.0f};
+        frame.lines.push_back({ground, ground + glm::vec3{0.0f, 4.0f, 0.0f}, color});
+        constexpr float r = 1.6f;
+        const glm::vec3 c[4] = {ground + glm::vec3{-r, 0, -r}, ground + glm::vec3{r, 0, -r},
+                                ground + glm::vec3{r, 0, r}, ground + glm::vec3{-r, 0, r}};
+        for (int i = 0; i < 4; ++i)
+            frame.lines.push_back({c[i], c[(i + 1) % 4], color});
+    }
     return frame;
 }
 
@@ -2146,4 +2168,169 @@ void runCp05UnitChecks()
         chaseOk,
         patrolOk);
 }
+glm::vec3 ArenaScene::editorGroundPoint(const glm::vec3& pos) const
+{
+    const glm::vec2 limit = driveBounds();
+    glm::vec3 p{std::clamp(pos.x, -limit.x, limit.x), 0.0f, std::clamp(pos.z, -limit.y, limit.y)};
+    p.y = surfaceHeight(p);
+    return p;
+}
+
+bool ArenaScene::editorEntityPosition(EntityId id, glm::vec3& out) const
+{
+    if (id == player_.id())
+    {
+        out = player_.position();
+        return true;
+    }
+    for (const EnemyEntity& enemy : enemies_)
+        if (enemy.id == id)
+        {
+            out = enemy.tank.position();
+            return true;
+        }
+    for (const Drum& drum : drums_)
+        if (drum.id == id)
+        {
+            out = drum.box.center;
+            return true;
+        }
+    if (id == barricade_.id)
+    {
+        out = barricade_.pos;
+        return true;
+    }
+    return false;
+}
+
+bool ArenaScene::editorSelect(EntityId id, std::string& message)
+{
+    glm::vec3 unused{};
+    if (id != kInvalidEntityId && !editorEntityPosition(id, unused))
+    {
+        message = std::format("select_entity: unknown id {}", id);
+        return false;
+    }
+    editorSelectedId_ = id;
+    message = std::format("selected {}", id);
+    return true;
+}
+
+bool ArenaScene::editorMove(EntityId id, const glm::vec3& pos, std::string& message)
+{
+    const glm::vec3 ground = editorGroundPoint(pos);
+    bool moved = false;
+    if (id == player_.id())
+    {
+        player_.teleport(ground);
+        moved = true;
+    }
+    for (EnemyEntity& enemy : enemies_)
+        if (!moved && enemy.id == id)
+        {
+            enemy.tank.teleport(ground);
+            moved = true;
+        }
+    for (Drum& drum : drums_)
+        if (!moved && drum.id == id)
+        {
+            drum.box.center = ground + glm::vec3{0.0f, drum.box.halfExtents.y, 0.0f};
+            moved = true;
+        }
+    if (!moved && id == barricade_.id)
+    {
+        barricade_.reset(barricade_.id, ground + glm::vec3{0.0f, barricade_.halfExtents.y, 0.0f}, barricade_.halfExtents);
+        moved = true;
+    }
+    if (!moved)
+    {
+        message = std::format("move_entity: unknown id {}", id);
+        return false;
+    }
+    ++stateRevision_;
+    message = std::format("moved {} to ({:.2f}, {:.2f}, {:.2f})", id, ground.x, ground.y, ground.z);
+    return true;
+}
+
+bool ArenaScene::editorSpawn(std::string_view kind, const glm::vec3& pos, EntityId& outId, std::string& message)
+{
+    const glm::vec3 ground = editorGroundPoint(pos);
+    if (kind == "enemy")
+    {
+        // A small square patrol around the spawn point keeps the patrol branch meaningful.
+        std::vector<glm::vec3> patrol{
+            ground + glm::vec3{3.0f, 0.0f, 0.0f}, ground + glm::vec3{0.0f, 0.0f, 3.0f},
+            ground + glm::vec3{-3.0f, 0.0f, 0.0f}, ground + glm::vec3{0.0f, 0.0f, -3.0f}};
+        for (glm::vec3& wp : patrol)
+            wp = editorGroundPoint(wp);
+        const glm::vec3 toPlayer = player_.position() - ground;
+        const float yaw = std::atan2(-toPlayer.x, -toPlayer.z);
+        outId = spawnEnemy(makeArenaEnemySpec(), ground, yaw, std::move(patrol));
+    }
+    else if (kind == "drum")
+    {
+        outId = nextEntityId_++;
+        drums_.push_back({outId, {ground + glm::vec3{0.0f, kDrumHalfExtents.y, 0.0f}, glm::mat3{1.0f}, kDrumHalfExtents}});
+    }
+    else
+    {
+        message = std::format("spawn_entity: unsupported kind '{}' (enemy | drum)", kind);
+        return false;
+    }
+    ++stateRevision_;
+    editorSelectedId_ = outId;
+    message = std::format("spawned {} id {}", kind, outId);
+    return true;
+}
+
+bool ArenaScene::editorRemove(EntityId id, std::string& message)
+{
+    if (id == player_.id() || id == barricade_.id)
+    {
+        message = std::format("remove_entity: id {} cannot be removed (player / barricade)", id);
+        return false;
+    }
+    const auto enemyIt = std::find_if(enemies_.begin(), enemies_.end(), [id](const EnemyEntity& e) { return e.id == id; });
+    const auto drumIt = std::find_if(drums_.begin(), drums_.end(), [id](const Drum& d) { return d.id == id; });
+    if (enemyIt != enemies_.end())
+    {
+        if (trickshot_.selectedTargetId() == id)
+        {
+            trickshot_.endZoom("Editor Remove", player_.isAirborne());
+            trickshot_.setSelectedTargetForTest(kInvalidEntityId); // only public way to clear the lock-on
+        }
+        if (hoveredEnemyId_ == id)
+            hoveredEnemyId_ = kInvalidEntityId;
+        queuedZoomPick_.reset();
+        enemies_.erase(enemyIt);
+    }
+    else if (drumIt != drums_.end())
+        drums_.erase(drumIt);
+    else
+    {
+        message = std::format("remove_entity: unknown id {}", id);
+        return false;
+    }
+    if (editorSelectedId_ == id)
+        editorSelectedId_ = kInvalidEntityId;
+    ++stateRevision_;
+    displayedColliders_ = gatherColliders(false, 0.0f);
+    message = std::format("removed {}", id);
+    return true;
+}
+
+std::vector<ArenaScene::EditorPropInfo> ArenaScene::editorProps() const
+{
+    std::vector<EditorPropInfo> props;
+    props.reserve(drums_.size() + 1);
+    for (const Drum& drum : drums_)
+    {
+        const char* state = drum.phase == DrumPhase::Intact ? "ground"
+            : drum.phase == DrumPhase::Primed ? "primed" : "dead";
+        props.push_back({drum.id, "drum", drum.box.center, drum.solid(), state});
+    }
+    props.push_back({barricade_.id, "barricade", barricade_.pos, true, "ground"});
+    return props;
+}
+
 } // namespace game

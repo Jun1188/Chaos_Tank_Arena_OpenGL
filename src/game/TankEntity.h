@@ -93,6 +93,8 @@ public:
         const glm::vec3* playerForwardXZ = nullptr);
     bool updateDriveTiltLock();
     void resetHullToAim(const glm::vec3& aimForwardXZ);
+    // Editor move: place the hull on new ground, keep HP, facing and turret; clear motion and air state.
+    void teleport(const glm::vec3& groundPos);
     void triggerExplosionJump(const glm::vec3& horizontalDirXZ, bool enhanced = false);
     void applyFireRecoil(const glm::vec3& fireForward);
     void applyHitImpulse(const glm::vec3& hitPoint, const glm::vec3& impulseDir);

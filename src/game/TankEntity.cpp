@@ -240,6 +240,20 @@ void TankEntity::reset(EntityId id, const glm::vec3& groundPos, float bodyYawRad
     boostBlend_ = 0.0f;
 }
 
+void TankEntity::teleport(const glm::vec3& groundPos)
+{
+    curr_.bodyPos = groundPos;
+    curr_.velocity = glm::vec3{0.0f};
+    curr_.angularVel = glm::vec3{0.0f};
+    curr_.airborne = false;
+    curr_.onRamp = false;
+    recoilHopActive_ = groundRollActive_ = recoilSettleActive_ = false;
+    recoilSlideVelXZ_ = glm::vec3{0.0f};
+    tookOffThisTick_ = false;
+    airRecoilCount_ = 0;
+    prev_ = curr_;
+}
+
 void TankEntity::beginTick(float dt)
 {
     prev_ = curr_;

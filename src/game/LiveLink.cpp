@@ -265,6 +265,40 @@ void LiveLink::resetParams()
     log("params reset");
 }
 
+bool LiveLink::applySceneCommand(ArenaScene& scene, const json::Value& command)
+{
+    const std::string op = command.str("op");
+    const auto readPos = [&command]() {
+        glm::vec3 pos{0.0f};
+        if (const json::Value* arr = command.find("pos"); arr && arr->isArray())
+            for (std::size_t i = 0; i < 3 && i < arr->arr.size(); ++i)
+                if (arr->arr[i].isNumber())
+                    pos[static_cast<int>(i)] = static_cast<float>(arr->arr[i].n);
+        return pos;
+    };
+    const auto readId = [&command]() {
+        const double id = command.num("id", -1.0);
+        return id < 0.0 ? kInvalidEntityId : static_cast<EntityId>(id);
+    };
+
+    std::string message;
+    if (op == "select_entity")
+        scene.editorSelect(readId(), message);
+    else if (op == "move_entity")
+        scene.editorMove(readId(), readPos(), message);
+    else if (op == "remove_entity")
+        scene.editorRemove(readId(), message);
+    else if (op == "spawn_entity")
+    {
+        EntityId id = kInvalidEntityId;
+        scene.editorSpawn(command.str("kind"), readPos(), id, message);
+    }
+    else
+        return false;
+    log(message);
+    return true;
+}
+
 void LiveLink::log(std::string line)
 {
     if (logs_.size() >= 20)
@@ -332,7 +366,23 @@ void LiveLink::publish(double now, const ArenaScene& scene, const json::Value& r
         a["node"] = modeNode(enemy.lastMode);
         ai.push(std::move(a));
     }
+    for (const ArenaScene::EditorPropInfo& prop : scene.editorProps())
+    {
+        json::Value e = json::Value::object();
+        e["id"] = static_cast<double>(prop.id);
+        e["kind"] = prop.kind;
+        json::Value pos = json::Value::array();
+        pos.push(prop.pos.x);
+        pos.push(prop.pos.y);
+        pos.push(prop.pos.z);
+        e["pos"] = std::move(pos);
+        e["hp"] = prop.alive ? 1 : 0;
+        e["alive"] = prop.alive;
+        e["state"] = prop.state;
+        entities.push(std::move(e));
+    }
     doc["entities"] = std::move(entities);
+    doc["selected"] = static_cast<double>(scene.editorSelectedId());
     doc["ai"] = std::move(ai);
 
     json::Value logs = json::Value::array();

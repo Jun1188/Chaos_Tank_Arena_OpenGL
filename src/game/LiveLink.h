@@ -36,6 +36,9 @@ public:
     void publish(double now, const ArenaScene& scene, const json::Value& render, const json::Value& gpuMs,
         const json::Value& counters);
 
+    // Handles scene edit ops (select/move/spawn/remove_entity). Returns false if `op` is not one of them.
+    bool applySceneCommand(ArenaScene& scene, const json::Value& command);
+
     void log(std::string line);
     void resetParams();
 

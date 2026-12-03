@@ -485,7 +485,7 @@ void serviceLiveEditor(float frameMs)
             if (runtime.liveDebugView != "none")
                 runtime.liveLink.log("debug view '" + runtime.liveDebugView + "' needs renderer support (pending team review)");
         }
-        else
+        else if (!runtime.liveLink.applySceneCommand(runtime.scene, c))
             runtime.liveLink.log("command not supported yet: " + op);
     }
 

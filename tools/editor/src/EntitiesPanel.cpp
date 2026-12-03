@@ -127,6 +127,17 @@ void drawEntitiesPanel(LiveClient& client)
         gState.lastSyncedSeq = client.telemetrySeq();
 
     const auto& tel = client.telemetry();
+    // 게임이 정한 선택(생성 직후 자동 선택 등)을 새 텔레메트리마다 따라간다.
+    if (seqChanged)
+    {
+        const double selected = tel.num("selected", 0.0);
+        if (selected > 0.0 && static_cast<int>(selected) != gState.selectedId)
+        {
+            gState.selectedId = static_cast<int>(selected);
+            gState.hasSelected = true;
+            gState.editPosDirty = false;
+        }
+    }
 
     // ai 배열을 id 기준으로 색인한다.
     std::unordered_map<int, AiInfo> aiById;

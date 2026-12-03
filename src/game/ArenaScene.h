@@ -7,6 +7,8 @@
 
 #include <cstddef>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -148,7 +150,26 @@ public:
     std::vector<shared::FXEvent> consumeEffects();
     void clearFrameHits() { frameHits_.clear(); }
 
+    // Live editor object management (docs/editor/LIVE_PROTOCOL.md). Call between fixed ticks.
+    // Each returns false and fills `message` when the request is rejected.
+    struct EditorPropInfo
+    {
+        EntityId id{kInvalidEntityId};
+        const char* kind{""};
+        glm::vec3 pos{0.0f};
+        bool alive{true};
+        const char* state{"ground"};
+    };
+    bool editorSelect(EntityId id, std::string& message);
+    bool editorMove(EntityId id, const glm::vec3& pos, std::string& message);
+    bool editorSpawn(std::string_view kind, const glm::vec3& pos, EntityId& outId, std::string& message);
+    bool editorRemove(EntityId id, std::string& message);
+    EntityId editorSelectedId() const { return editorSelectedId_; }
+    std::vector<EditorPropInfo> editorProps() const;
+
 private:
+    glm::vec3 editorGroundPoint(const glm::vec3& pos) const;
+    bool editorEntityPosition(EntityId id, glm::vec3& out) const;
     EntityId spawnEnemy(
         const TankSpec& spec,
         const glm::vec3& groundPos,
@@ -216,6 +237,7 @@ private:
     shared::MatchOutcome matchOutcome_{shared::MatchOutcome::Playing};
     bool debugOverlay_{false};
     float playerDriveInput_{0.0f};
+    EntityId editorSelectedId_{kInvalidEntityId};
     // Bumped whenever scene state may change outside const queries; keys the camera blocker cache.
     std::uint64_t stateRevision_{0};
     mutable std::vector<OBB> cameraBlockers_{};

@@ -40,6 +40,9 @@
 - `gpu_ms`는 `glQueryCounter(GL_TIMESTAMP)` 쌍으로 잰 패스별 GPU 시간이다. 측정하지 않은 패스는 키를 생략한다.
 - `curves.kind`: `linear`, `smoothstep`, `smootherstep`, `exp_decay`(rate=k, `1-exp(-k t)`), `cubic_out`, `spring`(rate=ω). 에디터는 이 정의로 곡선을 그려 미리 보여준다.
 - `entities.state`: `ground` · `air` · `flipped` · `recovering` · `dead` 중 하나.
+- 소품(`kind`: `drum` · `barricade`)도 `entities`에 포함된다. drum의 `state`에는 `primed`가 추가된다.
+- `selected`: 게임이 현재 선택한 개체 id(없으면 0). `spawn_entity`로 만든 개체는 자동 선택된다.
+- 개체 편집 규칙: `move_entity`는 x·z를 주행 범위로 자르고 y를 지면에 맞춘다. 탱크는 HP·방향을 유지한다. 플레이어와 바리케이드는 제거할 수 없다.
 
 ### `live/tuning.json` (에디터 → 게임)
 
