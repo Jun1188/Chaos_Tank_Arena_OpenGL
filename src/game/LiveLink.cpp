@@ -2,6 +2,7 @@
 #include "game/LiveLink.h"
 
 #include "game/ArenaScene.h"
+#include "game/EnemyBt.h"
 #include "game/LiveTuning.h"
 
 #include <algorithm>
@@ -288,6 +289,8 @@ bool LiveLink::applySceneCommand(ArenaScene& scene, const json::Value& command)
         scene.editorMove(readId(), readPos(), message);
     else if (op == "remove_entity")
         scene.editorRemove(readId(), message);
+    else if (op == "reload_bt")
+        bt::reloadEnemyTree(message);
     else if (op == "spawn_entity")
     {
         EntityId id = kInvalidEntityId;
@@ -363,7 +366,7 @@ void LiveLink::publish(double now, const ArenaScene& scene, const json::Value& r
         json::Value a = json::Value::object();
         a["id"] = static_cast<double>(enemy.id);
         a["mode"] = modeName(enemy.lastMode);
-        a["node"] = modeNode(enemy.lastMode);
+        a["node"] = enemy.lastNodePath.empty() ? std::string(modeNode(enemy.lastMode)) : enemy.lastNodePath;
         ai.push(std::move(a));
     }
     for (const ArenaScene::EditorPropInfo& prop : scene.editorProps())

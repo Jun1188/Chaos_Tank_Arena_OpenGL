@@ -91,6 +91,22 @@
 
 - 노드 `type`: `selector`, `sequence`, `condition`, `action`, `inverter`. 각 노드는 선택적 `enabled`(기본 true)와 `params`를 가진다.
 - 게임은 아는 `check`/`do`만 실행한다. 에디터는 트리 편집(순서 변경·활성 끄기·params 수정)과 저장 후 `reload_bt` 전송을 제공한다.
+#### Chaos 게임 구현 (`src/game/EnemyBt.*`, `EnemyEntity::tickBrain`)
+
+- 매 틱 성공/실패로 트리를 다시 평가한다(running 상태 없음). `enabled: false` 노드는 실패로 처리한다. 모르는 `check`/`do`도 실패로 처리하며, 불러올 때 경고를 남긴다.
+- 파일이 없거나 형식이 틀리면 직전 트리를 유지한다. 처음 쓸 때 파일이 없으면 기존 하드코딩 우선순위와 같은 내장 트리를 쓴다.
+- 텔레메트리 `ai.node`는 성공한 action의 경로다. 경로 조각은 `name`, 없으면 `do`/`check`이다. 예: `attack/engage/strafe_and_fire`.
+
+| 종류 | 키 | params(기본값) |
+|---|---|---|
+| check | `tilted_or_airborne` | `up_y_min` 0.88, `hold_sec` 0.25 (첫 노드 값이 회복 유지 시간에도 쓰인다) |
+| check | `target_visible` | `range` 58, `memory_sec` 7.5 (보이면 마지막 위치를 기억) |
+| check | `target_alive` | – |
+| action | `halt` | – (Recovery) |
+| action | `hazard_shot` | `trigger_radius` 8, `aim_dot` 0.955 (플레이어 근처 드럼이 조준선에 있을 때만 성공) |
+| action | `strafe_and_fire` | `strafe_rate` 1.45, `strafe` 0.65, `approach` 0.85, `retreat` -0.65, `far` 26, `near` 14, `aim_dot` 0.965 |
+| action | `chase` | `arrive_dist` 2.4 (기억이 남아 있을 때만 성공) |
+| action | `patrol` | `arrive_dist` 2.0, `scan_amp` 3.2 (항상 성공) |
 
 ### 맵 (`assets/maps/arena.json`)
 

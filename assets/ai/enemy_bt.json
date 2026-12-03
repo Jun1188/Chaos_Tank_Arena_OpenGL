@@ -1,0 +1,84 @@
+﻿{
+  "protocol": 1,
+  "name": "enemy",
+  "root": {
+    "type": "selector",
+    "children": [
+      {
+        "type": "sequence",
+        "name": "recover",
+        "children": [
+          {
+            "type": "condition",
+            "check": "tilted_or_airborne",
+            "params": {
+              "up_y_min": 0.88,
+              "hold_sec": 0.25
+            }
+          },
+          {
+            "type": "action",
+            "do": "halt"
+          }
+        ]
+      },
+      {
+        "type": "selector",
+        "name": "attack",
+        "children": [
+          {
+            "type": "action",
+            "do": "hazard_shot",
+            "params": {
+              "trigger_radius": 8.0,
+              "aim_dot": 0.955
+            }
+          },
+          {
+            "type": "sequence",
+            "name": "engage",
+            "children": [
+              {
+                "type": "condition",
+                "check": "target_visible",
+                "params": {
+                  "range": 58.0,
+                  "memory_sec": 7.5
+                }
+              },
+              {
+                "type": "action",
+                "do": "strafe_and_fire",
+                "params": {
+                  "strafe_rate": 1.45,
+                  "strafe": 0.65,
+                  "approach": 0.85,
+                  "retreat": -0.65,
+                  "far": 26.0,
+                  "near": 14.0,
+                  "aim_dot": 0.965
+                }
+              }
+            ]
+          },
+          {
+            "type": "action",
+            "do": "chase",
+            "params": {
+              "arrive_dist": 2.4
+            }
+          }
+        ]
+      },
+      {
+        "type": "action",
+        "name": "patrol",
+        "do": "patrol",
+        "params": {
+          "arrive_dist": 2.0,
+          "scan_amp": 3.2
+        }
+      }
+    ]
+  }
+}

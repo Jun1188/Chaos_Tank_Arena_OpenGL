@@ -1,5 +1,6 @@
 ﻿#include "game/ArenaScene.h"
 #include "game/DrumFx.h"
+#include "game/EnemyBt.h"
 #include "game/LiveTuning.h"
 #include "game/ArenaMap.h"
 
@@ -279,23 +280,16 @@ EnemyBrainCommand EnemyEntity::tickBrain(float dt, const EnemyBrainContext& ctx)
     if (!tank.alive())
         return out;
 
-    strafePhase += dt * 1.45f;
+    const bt::Tree& tree = bt::enemyTree();
+    strafePhase += dt * tree.globals.strafeRate;
     if (memoryRemainingSec > 0.0f)
         memoryRemainingSec = std::max(0.0f, memoryRemainingSec - dt);
 
-    const bool tiltedHard = pose.bodyOBB.axes[1].y < 0.88f;
+    const bool tiltedHard = pose.bodyOBB.axes[1].y < tree.globals.recoverUpYMin;
     if (tank.isAirborne() || tank.isRollingFromContact() || tiltedHard)
-        recoveryHoldSec = std::max(recoveryHoldSec, 0.25f);
+        recoveryHoldSec = std::max(recoveryHoldSec, tree.globals.recoverHoldSec);
     else if (recoveryHoldSec > 0.0f)
         recoveryHoldSec = std::max(0.0f, recoveryHoldSec - dt);
-
-    // Priority 1: Physics / airborne hit recovery (halt driving and firing until settled).
-    if (tank.isAirborne() || tank.isRollingFromContact() || tiltedHard || recoveryHoldSec > 0.0f)
-    {
-        out.mode = EnemyAiMode::Recovery;
-        lastMode = out.mode;
-        return out;
-    }
 
     auto steerAroundObstacle = [&](const glm::vec3& desiredDirXZ) -> glm::vec3
     {
@@ -316,102 +310,170 @@ EnemyBrainCommand EnemyEntity::tickBrain(float dt, const EnemyBrainContext& ctx)
         return glm::normalize(dir * 0.45f + sideRight * (0.88f * sideSign));
     };
 
-    // Priority 2: Detonate explosive drum near the player when a clean line of fire exists.
-    if (ctx.playerAlive)
+    // ---- leaves (docs/editor/LIVE_PROTOCOL.md BT section). Return true on success. ----
+    const auto check = [&](const bt::Node& n) -> bool
     {
-        for (const auto& [drumId, drumBox] : ctx.activeDrums)
+        if (n.key == "tilted_or_airborne")
         {
-            if (glm::distance(drumBox.center, ctx.playerPos) > 8.0f)
-                continue;
-            const SegmentHit sight = Physics::traceSegment(pose.muzzleOrigin, drumBox.center, ctx.colliders, id);
-            if (sight.hit && sight.entityId != drumId)
-                continue;
-
-            out.mode = EnemyAiMode::HazardShot;
-            out.aimTarget = drumBox.center;
-            const glm::vec3 toDrum = glm::normalize(drumBox.center - pose.muzzleOrigin);
-            out.fireRequested = (tank.cooldownRemaining() <= 0.0f) && (glm::dot(pose.muzzleForward, toDrum) > 0.955f);
-            lastMode = out.mode;
-            return out;
+            const bool tilted = pose.bodyOBB.axes[1].y < n.param("up_y_min", tree.globals.recoverUpYMin);
+            return tank.isAirborne() || tank.isRollingFromContact() || tilted || recoveryHoldSec > 0.0f;
         }
-    }
-
-    // Priority 3: Ranged combat when player is within sight and engagement range.
-    if (ctx.playerAlive)
-    {
-        const glm::vec3 eyePos = pose.turretOBB.center + glm::vec3{0.0f, 0.35f, 0.0f};
-        const glm::vec3 playerCenter = ctx.playerPos + glm::vec3{0.0f, 0.85f, 0.0f};
-        const float distToPlayer = glm::distance(tank.position(), ctx.playerPos);
-        if (distToPlayer <= 58.0f)
+        if (n.key == "target_alive")
+            return ctx.playerAlive;
+        if (n.key == "target_visible")
         {
-            const SegmentHit los = Physics::traceSegment(eyePos, playerCenter, ctx.colliders, id);
-            const bool playerVisible = !los.hit || (ctx.playerId != kInvalidEntityId && los.entityId == ctx.playerId);
-            if (playerVisible)
+            if (!ctx.playerAlive || glm::distance(tank.position(), ctx.playerPos) > n.param("range", 58.0f))
+                return false;
+            const glm::vec3 eyePos = pose.turretOBB.center + glm::vec3{0.0f, 0.35f, 0.0f};
+            const SegmentHit los = Physics::traceSegment(eyePos, ctx.playerPos + glm::vec3{0.0f, 0.85f, 0.0f}, ctx.colliders, id);
+            if (los.hit && !(ctx.playerId != kInvalidEntityId && los.entityId == ctx.playerId))
+                return false;
+            lastKnownPlayerPos = ctx.playerPos;
+            hasLastKnownPlayerPos = true;
+            memoryRemainingSec = n.param("memory_sec", 7.5f);
+            return true;
+        }
+        return false; // unknown check
+    };
+
+    const auto act = [&](const bt::Node& n) -> bool
+    {
+        if (n.key == "halt")
+        {
+            out.mode = EnemyAiMode::Recovery;
+            return true;
+        }
+        if (n.key == "hazard_shot")
+        {
+            // Detonate an explosive drum near the player when a clean line of fire exists.
+            if (!ctx.playerAlive)
+                return false;
+            for (const auto& [drumId, drumBox] : ctx.activeDrums)
             {
-                lastKnownPlayerPos = ctx.playerPos;
-                hasLastKnownPlayerPos = true;
-                memoryRemainingSec = 7.5f;
-
-                out.mode = EnemyAiMode::RangedCombat;
-                out.aimTarget = playerCenter;
-
-                glm::vec3 toPlayerXZ{ctx.playerPos.x - tank.position().x, 0.0f, ctx.playerPos.z - tank.position().z};
-                const float horizLen = glm::length(toPlayerXZ);
-                toPlayerXZ = (horizLen > 1e-4f) ? (toPlayerXZ / horizLen) : glm::vec3{0.0f, 0.0f, 1.0f};
-                const glm::vec3 strafeRight{-toPlayerXZ.z, 0.0f, toPlayerXZ.x};
-                const float radialDrive = (distToPlayer > 26.0f) ? 0.85f : (distToPlayer < 14.0f ? -0.65f : 0.0f);
-                const float strafeDrive = std::sin(strafePhase) * 0.65f;
-                out.worldMoveDirXZ = steerAroundObstacle(toPlayerXZ * radialDrive + strafeRight * strafeDrive);
-
-                const glm::vec3 muzzleToTarget = glm::normalize(playerCenter - pose.muzzleOrigin);
-                out.fireRequested =
-                    (tank.cooldownRemaining() <= 0.0f) && (glm::dot(pose.muzzleForward, muzzleToTarget) > 0.965f);
-                lastMode = out.mode;
-                return out;
+                if (glm::distance(drumBox.center, ctx.playerPos) > n.param("trigger_radius", 8.0f))
+                    continue;
+                const SegmentHit sight = Physics::traceSegment(pose.muzzleOrigin, drumBox.center, ctx.colliders, id);
+                if (sight.hit && sight.entityId != drumId)
+                    continue;
+                out.mode = EnemyAiMode::HazardShot;
+                out.aimTarget = drumBox.center;
+                const glm::vec3 toDrum = glm::normalize(drumBox.center - pose.muzzleOrigin);
+                out.fireRequested = (tank.cooldownRemaining() <= 0.0f)
+                    && (glm::dot(pose.muzzleForward, toDrum) > n.param("aim_dot", 0.955f));
+                return true;
             }
+            return false;
         }
-    }
-
-    // Priority 4a: Chase last sensed player position before falling back to waypoint patrol.
-    if (ctx.playerAlive && hasLastKnownPlayerPos && memoryRemainingSec > 0.0f)
-    {
-        const glm::vec3 toLastXZ{
-            lastKnownPlayerPos.x - tank.position().x,
-            0.0f,
-            lastKnownPlayerPos.z - tank.position().z};
-        const float distLast = glm::length(toLastXZ);
-        if (distLast > 2.4f)
+        if (n.key == "strafe_and_fire")
         {
+            if (!ctx.playerAlive)
+                return false;
+            const glm::vec3 playerCenter = ctx.playerPos + glm::vec3{0.0f, 0.85f, 0.0f};
+            const float distToPlayer = glm::distance(tank.position(), ctx.playerPos);
+            out.mode = EnemyAiMode::RangedCombat;
+            out.aimTarget = playerCenter;
+            glm::vec3 toPlayerXZ{ctx.playerPos.x - tank.position().x, 0.0f, ctx.playerPos.z - tank.position().z};
+            const float horizLen = glm::length(toPlayerXZ);
+            toPlayerXZ = (horizLen > 1e-4f) ? (toPlayerXZ / horizLen) : glm::vec3{0.0f, 0.0f, 1.0f};
+            const glm::vec3 strafeRight{-toPlayerXZ.z, 0.0f, toPlayerXZ.x};
+            const float radialDrive = (distToPlayer > n.param("far", 26.0f)) ? n.param("approach", 0.85f)
+                : (distToPlayer < n.param("near", 14.0f) ? n.param("retreat", -0.65f) : 0.0f);
+            const float strafeDrive = std::sin(strafePhase) * n.param("strafe", 0.65f);
+            out.worldMoveDirXZ = steerAroundObstacle(toPlayerXZ * radialDrive + strafeRight * strafeDrive);
+            const glm::vec3 muzzleToTarget = glm::normalize(playerCenter - pose.muzzleOrigin);
+            out.fireRequested = (tank.cooldownRemaining() <= 0.0f)
+                && (glm::dot(pose.muzzleForward, muzzleToTarget) > n.param("aim_dot", 0.965f));
+            return true;
+        }
+        if (n.key == "chase")
+        {
+            // Chase the last sensed player position before falling back to patrol.
+            if (!ctx.playerAlive || !hasLastKnownPlayerPos || memoryRemainingSec <= 0.0f)
+                return false;
+            const glm::vec3 toLastXZ{lastKnownPlayerPos.x - tank.position().x, 0.0f, lastKnownPlayerPos.z - tank.position().z};
+            if (glm::length(toLastXZ) <= n.param("arrive_dist", 2.4f))
+            {
+                hasLastKnownPlayerPos = false;
+                return false;
+            }
             out.mode = EnemyAiMode::Chase;
             out.worldMoveDirXZ = steerAroundObstacle(toLastXZ);
             out.aimTarget = lastKnownPlayerPos + glm::vec3{0.0f, 0.85f, 0.0f};
-            lastMode = out.mode;
-            return out;
+            return true;
         }
-        hasLastKnownPlayerPos = false;
-    }
-
-    // Priority 4b: Waypoint patrol & forward turret scan.
-    out.mode = EnemyAiMode::Patrol;
-    if (!patrolWaypoints.empty())
-    {
-        patrolIndex %= patrolWaypoints.size();
-        glm::vec3 wp = patrolWaypoints[patrolIndex];
-        glm::vec3 toWpXZ{wp.x - tank.position().x, 0.0f, wp.z - tank.position().z};
-        if (glm::length(toWpXZ) < 2.0f && patrolWaypoints.size() > 1)
+        if (n.key == "patrol")
         {
-            patrolIndex = (patrolIndex + 1) % patrolWaypoints.size();
-            wp = patrolWaypoints[patrolIndex];
-            toWpXZ = glm::vec3{wp.x - tank.position().x, 0.0f, wp.z - tank.position().z};
+            out.mode = EnemyAiMode::Patrol;
+            if (!patrolWaypoints.empty())
+            {
+                patrolIndex %= patrolWaypoints.size();
+                glm::vec3 wp = patrolWaypoints[patrolIndex];
+                glm::vec3 toWpXZ{wp.x - tank.position().x, 0.0f, wp.z - tank.position().z};
+                if (glm::length(toWpXZ) < n.param("arrive_dist", 2.0f) && patrolWaypoints.size() > 1)
+                {
+                    patrolIndex = (patrolIndex + 1) % patrolWaypoints.size();
+                    wp = patrolWaypoints[patrolIndex];
+                    toWpXZ = glm::vec3{wp.x - tank.position().x, 0.0f, wp.z - tank.position().z};
+                }
+                out.worldMoveDirXZ = steerAroundObstacle(toWpXZ);
+                const float moveLen = glm::length(out.worldMoveDirXZ);
+                const glm::vec3 scanFwd = (moveLen > 1e-4f) ? (out.worldMoveDirXZ / moveLen) : tank.interpolatedForwardXZ(1.0f);
+                const glm::vec3 scanRight{-scanFwd.z, 0.0f, scanFwd.x};
+                out.aimTarget = tank.position() + glm::vec3{0.0f, 0.95f, 0.0f} +
+                                scanFwd * 12.0f + scanRight * (std::sin(strafePhase * 0.8f) * n.param("scan_amp", 3.2f));
+            }
+            return true;
         }
-        out.worldMoveDirXZ = steerAroundObstacle(toWpXZ);
-        const float moveLen = glm::length(out.worldMoveDirXZ);
-        const glm::vec3 scanFwd = (moveLen > 1e-4f) ? (out.worldMoveDirXZ / moveLen) : tank.interpolatedForwardXZ(1.0f);
-        const glm::vec3 scanRight{-scanFwd.z, 0.0f, scanFwd.x};
-        out.aimTarget = tank.position() + glm::vec3{0.0f, 0.95f, 0.0f} +
-                        scanFwd * 12.0f + scanRight * (std::sin(strafePhase * 0.8f) * 3.2f);
+        return false; // unknown action
+    };
+
+    // ---- tree walk: success/failure only, re-evaluated every tick ----
+    std::string activePath;
+    struct Walker
+    {
+        const decltype(check)& check;
+        const decltype(act)& act;
+        std::string& activePath;
+        bool run(const bt::Node& n, const std::string& parent) const
+        {
+            if (!n.enabled)
+                return false;
+            const std::string path = n.segment().empty() ? parent
+                : (parent.empty() ? n.segment() : parent + "/" + n.segment());
+            switch (n.type)
+            {
+            case bt::NodeType::Selector:
+                for (const bt::Node& c : n.children)
+                    if (run(c, path))
+                        return true;
+                return false;
+            case bt::NodeType::Sequence:
+                for (const bt::Node& c : n.children)
+                    if (!run(c, path))
+                        return false;
+                return true;
+            case bt::NodeType::Inverter:
+                return !run(n.children.front(), path);
+            case bt::NodeType::Condition:
+                return check(n);
+            case bt::NodeType::Action:
+                if (!act(n))
+                    return false;
+                activePath = path;
+                return true;
+            }
+            return false;
+        }
+    };
+    if (!Walker{check, act, activePath}.run(tree.root, {}))
+    {
+        out = EnemyBrainCommand{};
+        out.aimTarget = pose.muzzleOrigin + pose.muzzleForward * 12.0f;
+        out.mode = EnemyAiMode::Patrol;
+        activePath.clear();
     }
     lastMode = out.mode;
+    lastNodePath = std::move(activePath);
     return out;
 }
 

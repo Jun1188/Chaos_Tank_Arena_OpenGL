@@ -6,6 +6,7 @@
   -->
   <ItemGroup>
     <ClCompile Include="$(MSBuildThisFileDirectory)ArenaScene.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)EnemyBt.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)GameHud.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)LiveLink.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Physics.cpp" />
@@ -15,6 +16,7 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)ArenaMap.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)CameraMotion.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)DrumFx.h" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)EnemyBt.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)ArenaScene.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)GameHud.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)LiveLink.h" />

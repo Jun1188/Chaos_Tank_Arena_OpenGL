@@ -65,6 +65,7 @@ struct EnemyEntity
     float hitFlashRemaining{0.0f};
     bool hasLastKnownPlayerPos{false};
     EnemyAiMode lastMode{EnemyAiMode::Patrol};
+    std::string lastNodePath{}; // BT path of the action that produced the last command
 
     EnemyBrainCommand tickBrain(float dt, const EnemyBrainContext& ctx);
 };
