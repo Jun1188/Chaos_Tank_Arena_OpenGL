@@ -578,7 +578,11 @@ void TankEntity::applyDrive(
     const float previousBottomY = previousPos.y - minBodyYAboveSurface(curr_.bodyRot, spec_);
     launchLock_ = std::max(0.0f, launchLock_ - dt);
     if (!curr_.airborne)
-        comicFlight_ = false; // any grounding path (landing, teleport, ramp) ends the launch arc
+    {
+        // Any grounding path (landing, teleport, ramp) ends the launch arc and its control lock.
+        comicFlight_ = false;
+        launchLock_ = 0.0f;
+    }
     const bool launchLocked = curr_.airborne && launchLock_ > 0.0f;
 
     const float boostTarget = boostActive ? 1.0f : 0.0f;
