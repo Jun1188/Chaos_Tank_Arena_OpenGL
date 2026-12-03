@@ -1,4 +1,5 @@
 ﻿#include "game/ArenaScene.h"
+#include "game/DrumFx.h"
 #include "game/LiveTuning.h"
 #include "game/ArenaMap.h"
 
@@ -1336,7 +1337,7 @@ void ArenaScene::explodeDrum(Drum& drum)
     drum.phase = DrumPhase::Blast;
     drum.phaseElapsed = 0.0f;
     const auto center = drum.box.center;
-    effects_.push_back({shared::FXKind::Explosion, center, {0, 1, 0}, 1.8f, drum.id});
+    fx::appendDrumExplosionFx(effects_, center, center.y - drum.box.halfExtents.y, drum.id);
     explosionBursts_.push_back({center, 0.0f, kDrumBlastSeconds});
     auto blast = [&](TankEntity& tank) {
         constexpr float radius = 8.5f;

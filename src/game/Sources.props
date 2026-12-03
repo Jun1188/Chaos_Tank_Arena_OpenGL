@@ -14,6 +14,7 @@
     <ClCompile Include="$(MSBuildThisFileDirectory)TrickshotController.cpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)ArenaMap.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)CameraMotion.h" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)DrumFx.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)ArenaScene.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)GameHud.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)LiveLink.h" />

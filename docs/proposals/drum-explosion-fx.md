@@ -1,6 +1,6 @@
 ﻿# 제안: 나무통 전용 폭발 이펙트 (render 담당 인계)
 
-- 작성: 2026-12-03 변준영(game) 측. 코드 변경 없음.
+- 작성: 2026-12-03 변준영(game) 측.
 - 담당: 이펙트 영역은 박재성(render)이 작성한다. game 측은 이벤트와 데이터만 제공한다.
 - 리뷰: `src/shared/RenderBridge.h`와 `src/main.cpp`를 함께 바꾸므로 PR 리뷰 대상이다.
 
@@ -18,7 +18,7 @@ drum 폭발의 게임 판정 값: 폭발 반경 8.5, 피해 최대 45, 연쇄 �
 ## 2. 제안 인터페이스
 
 1. `shared::FXKind`에 `DrumExplosion`을 추가한다. 값은 목록 끝에 두어 기존 값과 순서를 유지한다.
-2. game 측(변준영 작업, 1줄): `explodeDrum`에서 `FXKind::Explosion` 대신 `{FXKind::DrumExplosion, center, {0,1,0}, 1.0f, drum.id}`를 발행한다. 크기 차이는 render 프리셋이 정하므로 scale은 1.0이다.
+2. game 측 교체 지점: `src/game/DrumFx.h`의 `fx::appendDrumExplosionFx` 한 곳뿐이다. 본문의 `RENDER-API` 주석 줄을 살리고 `temporary composite` 블록을 지우면 된다. 호출부(`explodeDrum`)는 바꾸지 않는다. 크기 차이는 render 프리셋이 정하므로 scale은 1.0이다.
 3. `src/main.cpp` 스위치: `DrumExplosion`을 `render::FxKind::DrumExplosion`으로 매핑한다. 광원은 기존 `SpawnExplosion`보다 크고 길게 둔다. 예: 반경 약 12, 지속 약 0.7 s. 근처 플레이어에게는 화면 흔들림을 준다. 예: `cameraShake.impulse(0.5f, 0.8f)`, 거리 감쇠는 선택.
 4. `render::FxKind`에 `DrumExplosion`을 추가하고 `ParticleSystem::EmitBurst`에 프리셋을 둔다.
 
@@ -44,3 +44,13 @@ drum 폭발의 게임 판정 값: 폭발 반경 8.5, 피해 최대 45, 연쇄 �
 1. render: `FxKind::DrumExplosion` 프리셋과 main 매핑 PR.
 2. game: `explodeDrum` 발행 종류 교체(위 PR에 함께 포함해도 된다).
 3. 확인: F11 디버그 버스트처럼 단독 재생 키를 두면 튜닝이 편하다. 필요하면 라이브 에디터의 `set_render_flag`에 연결할 수 있다.
+
+## 6. 현재 임시 이펙트 (확인용, 2026-12-03)
+
+- 위치: `src/game/DrumFx.h` `appendDrumExplosionFx`. `explodeDrum`은 이 함수만 호출한다.
+- 구성은 기존 FX 조합이다.
+  - 핵심 `Explosion` 1개: scale 2.2, 중심 +0.35 m. 광원 1개.
+  - 바닥 `Landing` 1개: 먼지 고리, scale 1.8.
+  - 방사형 `Impact` 5개: 스파크, 광원 없음.
+- 그래서 연쇄 폭발에서도 통 하나당 광원 1개로 유지된다.
+- render API가 들어오면 2번 절차대로 함수 본문만 교체한다.
