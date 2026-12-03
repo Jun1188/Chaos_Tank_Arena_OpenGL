@@ -160,7 +160,9 @@ bool PreviewRenderer::init()
     loadProp(wallCoverModel_, "assets/props/wall-cover-module.glb", unitCubeFromProp({1.0f, 0.467f, 0.765f}));
     loadProp(barricadeModel_, "assets/props/barricade-desert.glb", unitCubeFromProp({1.0f, 0.41f, 0.375f}));
     // Ramp model rises toward +X; the game ramp rises toward -Z (unit-cube X = width, Z = run).
-    loadProp(rampModel_, "assets/props/ramp-desert.glb", rotateY90 * unitCubeFromProp({1.0f, 0.34f, 0.514f}));
+    // ramp-desert.glb is not a straight wedge (its crest sits ~1 m below the collision lip), so it is
+    // not loaded: the deck/support boxes stay visible and match RampSurface exactly.
+    (void)rotateY90;
     // Chevron points +Z in the file; the lane marks point -Z.
     loadProp(laneMarkerModel_, "assets/props/lane-marker-chevron.glb", rotateY180 * unitCubeFromProp({0.833f, 0.153f, 1.0f}));
     loadProp(debrisWoodModel_, "assets/props/debris-wood.glb", unitCubeFromCenteredProp({1.0f, 0.191f, 0.35f}));
