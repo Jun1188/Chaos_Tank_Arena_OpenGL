@@ -33,3 +33,9 @@
 
 - **드럼 폭발 파편 (`debris-wood`, `debris-concrete`, `debris-metal`)**: `shared::BoxModelKind`에 `DebrisWood`·`DebrisConcrete`·`DebrisMetal`을 추가했다. `ArenaScene::explodeDrum`에서 드럼 중심에 6~8개 파편(나무·금속 위주, 일부 콘크리트, 크기 0.35~0.70 m, 최대 48개 풀)을 생성하고 `fixedUpdate`에서 중력(15.5)·지면 반발(0.3)·마찰로 시뮬레이션한 뒤 수명 3.5초 중 마지막 0.5초 동안 축소해 소멸시킨다(시각 전용, 충돌·카메라 차단 제외, `reset()` 시 초기화). `PreviewRenderer`는 중심 피벗 정규화(`1 / dims`, Y 이동 없음)로 로드하며 모델 누락 시 색 박스로 폴백한다.
 - **중형 호버 적 (`hover-enemy-heavy.glb`)**: `shared::TankModelKind::HoverEnemyHeavy`를 추가해 `buildFrame`에서 홀수 인덱스 적에게 배치했다(게임플레이 `TankSpec`은 기존 호버 적과 동일). `PreviewRenderer`에서 Y축 −90° 회전(−X 포신 → −Z 전방)과 균일 배율(3.4)을 적용해 정적 프롭으로 로드하고, `bodyOBB` 바닥 중앙 위치와 `turretWorld` 회전(조준 방향 추종)으로 불투명·줌 고스트·그림자 패스에 그린다. `SandTankModel::drawStatic`에 선택적 `redOverlayAlpha`를 추가해 피격·선택 붉은 오버레이를 지원하며, 모델 준비 시 `tankFallback` 박스를 숨긴다.
+
+## 2026-12-03 바닥 타일 (Meshy 3차)
+
+- `floor-tile-desert.glb`: 사암 판석. text-to-3d 후 리메시(400 tris). 기본 색 텍스처만 1K JPEG로 남기고(36 MB → 191 KB) 금속 0·거칠기 0.85로 고정했다. 바닥 중앙이 원점이고 크기는 1.0(X)×0.158(Y)×0.962(Z)다.
+- `PreviewRenderer`가 바닥 슬래브 윗면에 8 m 간격으로 0.35 m 두께로 깔고, 반복이 덜 보이게 90°씩 돌린다. 모델이 없으면 기존 박스 바닥이다.
+- 원본은 `assets/local/meshy-r3/`(Git 제외)에 있다. 1차 프롬프트("flat desert arena floor tile …")는 비행기가 나와 버렸다.

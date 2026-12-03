@@ -59,7 +59,7 @@ glm::mat4 heavyHoverWorld(const shared::TankPose& pose)
 }
 
 // Root-node size of assets/props/floor-tile-desert.glb (square tile, bottom-center origin).
-constexpr glm::vec3 kFloorTileDims{1.0f, 0.1f, 1.0f};
+constexpr glm::vec3 kFloorTileDims{1.0f, 0.1578f, 0.9616f};
 
 bool isWallKind(shared::BoxModelKind kind)
 {
