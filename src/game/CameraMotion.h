@@ -54,7 +54,7 @@ inline void stepFollowSpline(glm::vec3& eye, glm::vec3& velocity, const glm::vec
 {
     if (dt <= 0.0f)
         return;
-    constexpr float horizon = 0.23f;
+    constexpr float horizon = 0.38f;
     constexpr CameraSpline<CubicCameraPath> curve{linearCameraTime, cubicCameraPath};
     const CubicCameraPath path{eye, eye + velocity * (horizon / 3.0f), goal, goal};
     const auto sample = curve.sample(path, dt / horizon);
@@ -64,6 +64,14 @@ inline void stepFollowSpline(glm::vec3& eye, glm::vec3& velocity, const glm::vec
         + (path.endControl - path.startControl) * (2.0f * s * t)
         + (path.end - path.endControl) * (t * t));
     eye = sample.value;
+    const glm::vec3 error = goal - eye;
+    const float distance = glm::length(error);
+    if (distance > 3.5f)
+    {
+        const glm::vec3 toward = error / distance;
+        eye += toward * (distance - 3.5f);
+        velocity -= toward * std::min(0.0f, glm::dot(velocity, toward));
+    }
 }
 
 // Exact critically damped step when the target is fixed over the frame.

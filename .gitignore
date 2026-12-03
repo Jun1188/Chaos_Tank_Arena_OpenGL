@@ -472,3 +472,6 @@ CLAUDE.md
 /.agents/
 /.codex/
 /.claude/
+
+# Live editor runtime exchange
+live/

@@ -64,7 +64,8 @@ struct ContactResponse
 
 // Normal and impulse point toward the first body. The second body receives the negated impulse.
 bool computeContactResponse(const OBB& first, const ContactMotion& firstMotion,
-    const OBB& second, const ContactMotion& secondMotion, float restitution, ContactResponse& response);
+    const OBB& second, const ContactMotion& secondMotion, float restitution, ContactResponse& response,
+    bool verticalWall = false);
 void resolveSolidContacts(OBB moving, glm::vec3& position, glm::vec3& velocity,
     std::span<const OBB> obstacles, float restitution);
 void applyImpulseAt(const OBB& body, float mass, const glm::vec3& point, const glm::vec3& impulse,

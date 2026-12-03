@@ -40,7 +40,7 @@ assimp
 1. Edge 또는 Chrome에서 [맵 에디터](tools/map-editor.html)를 열고 **JSON 열기**로 저장소의 [arena.json](assets/maps/arena.json)을 선택한다.
 2. 평면도에서 벽·경사로·적·나무통을 배치한다. 플레이어 시작점, 적 순찰점, 바리케이드와 바닥 표식도 편집할 수 있다. 선택 속성에서 벽·경사로의 너비·길이·높이를 조절한다. 높이 맵은 구조물 높이와 경사로의 북쪽 상승을 색으로 보여준다.
 3. **JSON 저장**을 눌러 같은 파일에 쓴다. 브라우저가 쓰기 권한을 요청하면 해당 파일을 허용한다. 직접 저장을 지원하지 않는 브라우저에서는 **사본 다운로드** 후 `assets/maps/arena.json`을 교체한다.
-4. Visual Studio에서 빌드한다. MSBuild가 `arena.json`을 중간 디렉터리의 C++ 헤더로 변환하고 실행 파일에 포함한다. 편집한 JSON은 다음 빌드에 적용된다.
+4. Visual Studio에서 빌드한다. MSBuild가 `arena.json`을 중간 디렉터리의 C++ 헤더로 변환하고 실행 파일에 포함한다. 편집한 JSON은 다음 빌드에 적용된다. 라이브 에디터(`ChaosTankTools.slnx`)의 맵 패널에서 저장하면 실행 중인 게임에도 바로 적용된다(`reload_map`).
 
 ## 협업 규칙
 

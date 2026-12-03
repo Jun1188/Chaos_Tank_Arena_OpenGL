@@ -91,7 +91,10 @@ public:
         std::span<const OBB> solidObstacles = {},
         glm::vec2 arenaHalfExtents = glm::vec2{23.0f},
         const glm::vec3* playerForwardXZ = nullptr);
+    bool updateDriveTiltLock();
     void resetHullToAim(const glm::vec3& aimForwardXZ);
+    // Editor move: place the hull on new ground, keep HP, facing and turret; clear motion and air state.
+    void teleport(const glm::vec3& groundPos);
     void triggerExplosionJump(const glm::vec3& horizontalDirXZ, bool enhanced = false);
     void applyFireRecoil(const glm::vec3& fireForward);
     void applyHitImpulse(const glm::vec3& hitPoint, const glm::vec3& impulseDir);
@@ -164,11 +167,12 @@ private:
     bool groundRollActive_{false};
     bool recoilSettleActive_{false};
     float recoilSettleElapsed_{0.0f};
-    float recoilSettleDuration_{0.55f};
+    float recoilSettleDuration_{0.85f};
     glm::quat recoilStartRot_{1.0f, 0.0f, 0.0f, 0.0f};
+    bool driveTiltLocked_{false};
     bool hullAlignActive_{false};
     float hullAlignElapsed_{0.0f};
-    float hullAlignDuration_{0.24f};
+    float hullAlignDuration_{0.80f};
     float hullAlignStartYaw_{0.0f};
     float hullAlignTargetYaw_{0.0f};
     glm::quat hullAlignStartRot_{1.0f, 0.0f, 0.0f, 0.0f};

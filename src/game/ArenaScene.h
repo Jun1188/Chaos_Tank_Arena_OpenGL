@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "game/MapData.h"
 #include "game/Physics.h"
 #include "game/TankEntity.h"
 #include "game/TimeManager.h"
@@ -7,6 +8,8 @@
 
 #include <cstddef>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -63,6 +66,7 @@ struct EnemyEntity
     float hitFlashRemaining{0.0f};
     bool hasLastKnownPlayerPos{false};
     EnemyAiMode lastMode{EnemyAiMode::Patrol};
+    std::string lastNodePath{}; // BT path of the action that produced the last command
 
     EnemyBrainCommand tickBrain(float dt, const EnemyBrainContext& ctx);
 };
@@ -94,7 +98,12 @@ using shared::PreviewLineItem;
 
 using shared::PreviewTankItem;
 
-struct PreviewFrame : shared::RenderFrameSnapshot {};
+struct PreviewFrame : shared::RenderFrameSnapshot
+{
+    // 0..1 strength of the player's own grounded drive input this tick (0 while locked, airborne or idle).
+    // Gates the player afterimage so knockback, flips and blasts do not smear the hull.
+    float playerDriveInput{0.0f};
+};
 
 struct AimCameraContext
 {
@@ -119,7 +128,7 @@ public:
         float mainCamFovDeg);
     void queueZoomPick(const PresentedView& view);
     bool fixedUpdate(float dt, const TickCommand& cmd, const PresentedView& view);
-    void adjustZoomAim(const glm::vec2& mouseDelta) { trickshot_.adjustZoomAim(mouseDelta); }
+    void adjustZoomAim(const glm::vec2& mouseDelta) { trickshot_.adjustZoomAim(mouseDelta); ++stateRevision_; }
     PreviewFrame buildFrame(float alpha);
 
     const TankEntity& player() const { return player_; }
@@ -135,13 +144,37 @@ public:
     shared::MatchOutcome matchOutcome() const { return matchOutcome_; }
     bool debugOverlay() const { return debugOverlay_; }
     glm::vec2 mapHalfExtents() const { return {floorBox_.halfExtents.x, floorBox_.halfExtents.z}; }
-    glm::vec3 fitCamera(const glm::vec3& anchor, const glm::vec3& desired, float& armLength, float dt) const;
+    glm::vec3 boundFollowEye(glm::vec3 eye, const glm::vec3& playerPos) const;
+    glm::vec3 fitCamera(const glm::vec3& anchor, const glm::vec3& desired, float& armLength, float dt,
+        float wideWeight = 0.0f) const;
     glm::vec3 constrainCameraLook(const glm::vec3& eye, const glm::vec3& target, const glm::vec3& fallback) const;
 
     std::vector<shared::FXEvent> consumeEffects();
     void clearFrameHits() { frameHits_.clear(); }
 
+    // Live editor object management (docs/editor/LIVE_PROTOCOL.md). Call between fixed ticks.
+    // Each returns false and fills `message` when the request is rejected.
+    struct EditorPropInfo
+    {
+        EntityId id{kInvalidEntityId};
+        const char* kind{""};
+        glm::vec3 pos{0.0f};
+        bool alive{true};
+        const char* state{"ground"};
+    };
+    bool editorSelect(EntityId id, std::string& message);
+    bool editorMove(EntityId id, const glm::vec3& pos, std::string& message);
+    bool editorSpawn(std::string_view kind, const glm::vec3& pos, EntityId& outId, std::string& message);
+    bool editorRemove(EntityId id, std::string& message);
+    EntityId editorSelectedId() const { return editorSelectedId_; }
+    // Re-reads assets/maps/arena.json and restarts the round on success; keeps the current map otherwise.
+    bool reloadMap(std::string& message);
+    const MapData& map() const { return map_; }
+    std::vector<EditorPropInfo> editorProps() const;
+
 private:
+    glm::vec3 editorGroundPoint(const glm::vec3& pos) const;
+    bool editorEntityPosition(EntityId id, glm::vec3& out) const;
     EntityId spawnEnemy(
         const TankSpec& spec,
         const glm::vec3& groundPos,
@@ -208,6 +241,14 @@ private:
     std::uint32_t totalTargetHits_{0};
     shared::MatchOutcome matchOutcome_{shared::MatchOutcome::Playing};
     bool debugOverlay_{false};
+    float playerDriveInput_{0.0f};
+    EntityId editorSelectedId_{kInvalidEntityId};
+    MapData map_{builtInMap()};
+    bool pendingRestartNotice_{false};
+    // Bumped whenever scene state may change outside const queries; keys the camera blocker cache.
+    std::uint64_t stateRevision_{0};
+    mutable std::vector<OBB> cameraBlockers_{};
+    mutable std::uint64_t cameraBlockersRevision_{~std::uint64_t{0}};
     friend void runCp04UnitChecks();
     friend void runCp05UnitChecks();
 };
