@@ -240,6 +240,7 @@ void TankEntity::reset(EntityId id, const glm::vec3& groundPos, float bodyYawRad
     boostBlend_ = 0.0f;
     launchLock_ = 0.0f;
     comicFlight_ = false;
+    bankRoll_ = 0.0f;
 }
 
 void TankEntity::teleport(const glm::vec3& groundPos)
@@ -426,7 +427,7 @@ void TankEntity::applyHitImpulse(const glm::vec3& hitPoint, const glm::vec3& imp
     if (spec_.comicManeuvers)
     {
         // Player: a big readable arc backward along the shell path instead of a lever-driven wobble.
-        applyComicLaunch(dir, 15.5f, 14.5f, 2.6f, 0.75f);
+        applyComicLaunch(dir, 15.5f, 14.5f, 3.8f, 0.75f);
         return;
     }
 
@@ -688,7 +689,7 @@ void TankEntity::applyDrive(
 
             curr_.bodyPos = glm::vec3{nextX, prevSurfaceY + 0.03f, nextZ};
             curr_.velocity = glm::vec3{horizVel.x, launchUp, horizVel.z};
-            curr_.angularVel = glm::vec3{spec_.comicManeuvers ? 0.8f : 0.0f, 0.0f, 0.0f};
+            curr_.angularVel = glm::vec3{spec_.comicManeuvers ? 1.7f : 0.0f, 0.0f, 0.0f};
             curr_.airborne = true;
             curr_.onRamp = false;
             recoilHopActive_ = false;
@@ -703,12 +704,18 @@ void TankEntity::applyDrive(
             const bool finalOnRamp = ramp && ramp->containsXZ(nextX, nextZ);
             const float surfaceY = ramp ? ramp->heightAt(nextX, nextZ) : 0.0f;
 
-            const float dashLean = -0.07f * boostBlend_;
+            // Exaggerated body language: deep dash squat and a bank into turns (camera ignores hull rotation).
+            const float dashLean = -0.16f * boostBlend_;
             const float targetPitch = finalOnRamp
                 ? (ramp->slopePitchRad() * glm::dot(forwardXZ, glm::vec3{0.0f, 0.0f, -1.0f}))
                 : dashLean;
             curr_.bodyPitch += (targetPitch - curr_.bodyPitch) * (1.0f - std::exp(-liveTuning().motion.pitchRate * dt));
-            const glm::quat targetRot = buildBodyRotation(curr_.bodyYaw, curr_.bodyPitch);
+            const float turnRate = dt > 1e-6f ? wrapAnglePi(curr_.bodyYaw - previousYaw) / dt : 0.0f;
+            const float bankTarget = spec_.comicManeuvers
+                ? std::clamp(turnRate * 0.055f * glm::mix(1.0f, 1.6f, boostBlend_), -0.30f, 0.30f) : 0.0f;
+            bankRoll_ += (bankTarget - bankRoll_) * (1.0f - std::exp(-9.0f * dt));
+            const glm::quat targetRot = buildBodyRotation(curr_.bodyYaw, curr_.bodyPitch)
+                * glm::angleAxis(bankRoll_, glm::vec3{0.0f, 0.0f, 1.0f});
 
             if (!manualAlignment && groundRollActive_)
             {
@@ -769,7 +776,7 @@ void TankEntity::applyDrive(
         const float blend = 1.0f - std::exp(-3.4f * dt);
         curr_.velocity.x = glm::mix(curr_.velocity.x, moveDirXZ.x * effectiveMoveSpeed, blend);
         curr_.velocity.z = glm::mix(curr_.velocity.z, moveDirXZ.z * effectiveMoveSpeed, blend);
-        curr_.angularVel.z = glm::mix(curr_.angularVel.z, -lateral.x * 2.5f, blend);
+        curr_.angularVel.z = glm::mix(curr_.angularVel.z, -lateral.x * 4.0f, blend);
     }
 
     const float surfaceNow = ramp ? ramp->heightAt(curr_.bodyPos.x, curr_.bodyPos.z) : 0.0f;

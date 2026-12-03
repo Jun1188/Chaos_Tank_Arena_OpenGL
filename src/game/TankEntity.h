@@ -46,7 +46,7 @@ struct TankSpec
     bool comicManeuvers{true};
     float moveSpeed{8.5f};
     float boostSpeedMultiplier{2.85f};
-    float turnSpeedRad{10.0f};
+    float turnSpeedRad{14.0f};
     float airControlAccel{5.5f};
     float gravity{15.5f};
     float manualAimSpeedRad{1.8f};
@@ -187,6 +187,7 @@ private:
     float boostBlend_{0.0f};
     float launchLock_{0.0f};
     bool comicFlight_{false};
+    float bankRoll_{0.0f}; // smoothed lean into turns (rad, about the hull's forward axis)
     std::mt19937 rng_{std::random_device{}()};
 };
 } // namespace game

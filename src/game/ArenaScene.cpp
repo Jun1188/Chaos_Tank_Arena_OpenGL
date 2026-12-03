@@ -1429,7 +1429,7 @@ void ArenaScene::explodeDrum(Drum& drum)
         {
             // Player gets the exaggerated cartoon launch: even the rim of the blast throws it clear.
             const float punch = 0.55f + 0.45f * strength;
-            tank.applyComicLaunch(glm::vec3{away.x, 0.0f, away.y}, 19.0f * punch, 17.0f * punch, 3.1f * punch, 0.9f);
+            tank.applyComicLaunch(glm::vec3{away.x, 0.0f, away.y}, 19.0f * punch, 17.0f * punch, 4.6f * punch, 0.9f);
             tank.applyDamage(static_cast<int>(45.0f * strength));
             return;
         }

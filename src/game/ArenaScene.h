@@ -6,6 +6,7 @@
 #include "game/TimeManager.h"
 #include "game/TrickshotController.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -139,7 +140,12 @@ public:
     const std::vector<Projectile>& projectiles() const { return projectiles_; }
     const std::vector<HitRecord>& frameHits() const { return frameHits_; }
     const TrickshotController& trickshot() const { return trickshot_; }
-    float timeScale() const { return trickshot_.timeScale(); }
+    // Dash (Shift) adds a light world slow-mo (down to 0.82x at full boost) on top of the trickshot slow.
+    float timeScale() const
+    {
+        const float dashScale = 1.0f - 0.18f * std::clamp(player_.boostBlend(), 0.0f, 1.0f);
+        return std::min(trickshot_.timeScale(), dashScale);
+    }
     std::uint32_t totalTargetHits() const { return totalTargetHits_; }
     shared::MatchOutcome matchOutcome() const { return matchOutcome_; }
     bool debugOverlay() const { return debugOverlay_; }

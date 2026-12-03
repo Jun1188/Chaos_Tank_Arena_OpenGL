@@ -309,8 +309,7 @@ void presentArenaCamera(Camera& camera, float renderAlpha, float dt)
     const glm::vec2 shake = runtime.cameraShake.sample();
     // Shake fires only at key moments, so each one may read clearly (low-frequency, quick decay).
     const glm::quat angularShake = glm::angleAxis(0.0085f * shake.x, glm::vec3{0, 1, 0})
-        * glm::angleAxis(0.0095f * shake.y, glm::vec3{1, 0, 0})
-        * glm::angleAxis(0.0040f * shake.x, glm::vec3{0, 0, 1});
+        * glm::angleAxis(0.0095f * shake.y, glm::vec3{1, 0, 0}); // no roll: the horizon stays level
     pose.rotation = glm::normalize(baseRotation * angularShake);
     pose.position = safeEye;
     if (glm::dot(shake, shake) > 1e-6f)
