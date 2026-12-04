@@ -670,7 +670,9 @@ void PreviewRenderer::recordPlayerMotion(const game::PreviewFrame& frame, float 
     motionTime_ += dt;
     // Fade in quickly when the player drives, fade out more slowly when input stops (no pop).
     // Dash (Shift) keeps the afterimage at full strength even while steering input eases off.
-    const float target = std::clamp(std::max(frame.playerDriveInput, frame.boostRatio), 0.0f, 1.0f);
+    // A comic knockback also smears the hull (its fast spins are the point of the blur).
+    const float target = std::clamp(
+        std::max({frame.playerDriveInput, frame.boostRatio, frame.playerComicLaunch}), 0.0f, 1.0f);
     const float rate = target > controlBlend_ ? 12.0f : 6.0f;
     controlBlend_ += (target - controlBlend_) * (1.0f - std::exp(-rate * dt));
     if (!playerMotion_.empty() && motionTime_ - playerMotion_.back().time < 0.008f)
@@ -939,9 +941,13 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
     {
         const auto& now = playerMotion_.back().pose;
         const float lock = frame.hasZoomSubject ? frame.zoomAlphaFade : 0.0f;
-        const float dash = std::clamp(frame.boostRatio, 0.0f, 1.0f);
+        const float comic = std::clamp(frame.playerComicLaunch, 0.0f, 1.0f);
+        const float dash = std::max(std::clamp(frame.boostRatio, 0.0f, 1.0f), comic);
         const glm::vec3 driveTint = glm::mix(glm::vec3{0.84f, 0.94f, 1.10f}, glm::vec3{0.55f, 1.05f, 1.55f}, dash);
-        const glm::vec3 motionTint = glm::mix(driveTint, glm::vec3{1.35f, 0.28f, 0.23f}, lock);
+        // Comic knockback echoes are HDR-bright (above the bloom threshold) so the existing bloom pass
+        // turns the spin trail into a warm glow without touching render::Bloom settings.
+        const glm::vec3 comicGlow{2.6f, 1.75f, 0.85f};
+        const glm::vec3 motionTint = glm::mix(glm::mix(driveTint, comicGlow, comic), glm::vec3{1.35f, 0.28f, 0.23f}, lock);
         // Oldest first so nearer copies draw over the faint tail. Dash adds three longer echoes.
         static constexpr float kAges[]{0.200f, 0.160f, 0.122f, 0.090f, 0.058f, 0.030f};
         const std::size_t firstAge = dash > 0.15f ? 0 : 3;

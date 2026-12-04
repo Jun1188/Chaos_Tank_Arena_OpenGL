@@ -69,6 +69,8 @@ struct PreviewFrame : shared::RenderFrameSnapshot
     float playerDriveInput{0.0f};
     // 0..1 motion-blur (afterimage) weight; eased to 0 while game time is slowed (dash slow, trickshot).
     float motionBlurWeight{1.0f};
+    // 0..1 while the player flies a comic knockback (1 while spinning): enables blur echoes and glow.
+    float playerComicLaunch{0.0f};
     // Player hull center: the renderer hides obstacles on the camera -> focus segment.
     glm::vec3 cameraFocusPos{0.0f};
     float cameraFocusRadius{1.2f};

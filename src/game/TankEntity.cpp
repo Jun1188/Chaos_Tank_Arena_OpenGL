@@ -240,6 +240,7 @@ void TankEntity::reset(EntityId id, const glm::vec3& groundPos, float bodyYawRad
     boostBlend_ = 0.0f;
     launchLock_ = 0.0f;
     comicFlight_ = false;
+    comicSpinRemaining_ = comicSpinTotal_ = comicSpinRate_ = 0.0f;
     bankRoll_ = 0.0f;
     wallRiding_ = false;
     wallRideTime_ = wallContactGap_ = 0.0f;
@@ -403,20 +404,11 @@ void TankEntity::applyFireRecoil(const glm::vec3& fireForward)
     }
     else
     {
-        // Grounded recoil: brisk mid-air hop + exaggerated comic pitch/roll kick, then smoothly land back down.
-        curr_.velocity = glm::vec3{curr_.velocity.x * 0.35f, 0.0f, curr_.velocity.z * 0.35f} +
-                         recoilXZ * (10.0f * mult) +
-                         glm::vec3{0.0f, 6.8f * mult, 0.0f};
-        curr_.angularVel = localTorqueAxis * (9.0f * mult) +
-                           glm::vec3{wobbleDist(rng_) * 0.35f, wobbleDist(rng_) * 0.40f, wobbleDist(rng_) * 0.55f};
+        // Grounded recoil: a comic back-flip hop away from the muzzle, then a clean landing.
         curr_.bodyPos.y += 0.03f;
-        curr_.airborne = true;
-        curr_.onRamp = false;
-        recoilHopActive_ = true;
+        applyComicLaunch(ComicImpact::Fire, recoilXZ, mult);
         airRecoilCount_ = 1;
         groundRollActive_ = false;
-        recoilSettleActive_ = false;
-        hullAlignActive_ = false;
     }
 }
 
@@ -429,7 +421,7 @@ void TankEntity::applyHitImpulse(const glm::vec3& hitPoint, const glm::vec3& imp
     if (spec_.comicManeuvers)
     {
         // Player: a big readable arc backward along the shell path instead of a lever-driven wobble.
-        applyComicLaunch(dir, 15.5f, 14.5f, 3.8f, 0.75f);
+        applyComicLaunch(ComicImpact::Hit, dir);
         return;
     }
 
@@ -466,21 +458,61 @@ void TankEntity::applyBlastVelocity(const glm::vec3& deltaVelocity)
     beginAirborneImpact();
 }
 
-void TankEntity::applyComicLaunch(const glm::vec3& awayDir, float horizontalSpeed, float upSpeed,
-    float tumbleRate, float lockSeconds)
+void TankEntity::applyComicLaunch(ComicImpact impact, const glm::vec3& awayDir, float power)
 {
     glm::vec3 away{awayDir.x, 0.0f, awayDir.z};
     const float awayLength = glm::length(away);
     // Straight down/up hits fall back to pushing the hull backward.
     away = awayLength > 1e-4f ? away / awayLength
         : glm::vec3{std::sin(curr_.bodyYaw), 0.0f, std::cos(curr_.bodyYaw)};
+    power = std::clamp(power, 0.3f, 1.6f);
+
+    // Per-kind launch: speeds (m/s), whole spin turns and air-control lock (s).
+    float horizontalSpeed = 17.0f;
+    float upSpeed = 15.5f;
+    float turns = 3.0f;
+    float lockSeconds = 0.9f;
+    // Tumble axis: the top tips away from the source (rotation about the travel-normal axis).
+    glm::vec3 axisWorld = glm::normalize(glm::cross(glm::vec3{0.0f, 1.0f, 0.0f}, away));
+    switch (impact)
+    {
+    case ComicImpact::Hit:
+        horizontalSpeed = 17.0f * power;
+        upSpeed = 15.5f * power;
+        turns = power > 0.75f ? 3.0f : 2.0f;
+        lockSeconds = 0.9f;
+        break;
+    case ComicImpact::Fire:
+        horizontalSpeed = 9.5f * power;
+        upSpeed = 11.0f * power;
+        turns = 1.0f;
+        lockSeconds = 0.45f;
+        break;
+    case ComicImpact::Blast:
+    {
+        horizontalSpeed = 14.0f * power;
+        upSpeed = 17.5f * power;
+        turns = power > 0.8f ? 4.0f : 3.0f;
+        lockSeconds = 1.0f;
+        // Twist: blend in a yaw spin and a random lean so blasts read as a wild corkscrew.
+        std::uniform_real_distribution<float> lean(-0.35f, 0.35f);
+        axisWorld = glm::normalize(axisWorld + glm::vec3{0.0f, 0.65f, 0.0f} + away * lean(rng_));
+        break;
+    }
+    }
 
     // Replace (not add) the motion so repeated hits never stack into a jittery mess.
     curr_.velocity = away * horizontalSpeed + glm::vec3{0.0f, std::min(upSpeed, kMaxAirRiseSpeed), 0.0f};
-    // One clean tumble: the top tips away from the source (pure rotation about the travel-normal axis).
-    const glm::vec3 tumbleAxisWorld = glm::normalize(glm::cross(glm::vec3{0.0f, 1.0f, 0.0f}, away));
-    curr_.angularVel = glm::inverse(curr_.bodyRot) * tumbleAxisWorld * tumbleRate;
+    curr_.angularVel = glm::vec3{0.0f};
     beginAirborneImpact();
+
+    // Finish the spin in ~75% of the predicted flight (rise + faster fall) so the landing settle is short.
+    // Whole turns about a fixed hull-local axis return the hull to its launch orientation.
+    const float rise = std::min(upSpeed, kMaxAirRiseSpeed);
+    const float flightTime = std::max(0.45f, rise / spec_.gravity * 1.86f);
+    comicSpinAxisLocal_ = glm::normalize(glm::inverse(curr_.bodyRot) * axisWorld);
+    comicSpinTotal_ = comicSpinRemaining_ = turns * glm::two_pi<float>();
+    comicSpinRate_ = std::clamp(comicSpinTotal_ / (flightTime * 0.75f), 8.0f, 30.0f);
     launchLock_ = std::max(launchLock_, lockSeconds);
     comicFlight_ = true;
 }
@@ -646,6 +678,7 @@ void TankEntity::applyDrive(
         wallRiding_ = false;
         // Any grounding path (landing, teleport, ramp) ends the launch arc and its control lock.
         comicFlight_ = false;
+        comicSpinRemaining_ = 0.0f;
         launchLock_ = 0.0f;
     }
     const bool launchLocked = curr_.airborne && launchLock_ > 0.0f;
@@ -866,7 +899,17 @@ void TankEntity::applyDrive(
     updateWallRide(curr_.bodyPos - beforeSolids, moveDirXZ, moveInputLen, dt);
 
     float freeRotation = 0.0f;
-    if (!manualAlignment && !wallRiding_)
+    const bool comicSpinning = comicSpinRemaining_ > 0.0f && !wallRiding_;
+    if (comicSpinning)
+    {
+        // Scripted comic spin: fast whole turns, bypassing the free-rotation budget and damping.
+        const float step = std::min(comicSpinRate_ * dt, comicSpinRemaining_);
+        curr_.bodyRot = glm::normalize(curr_.bodyRot * glm::angleAxis(step, comicSpinAxisLocal_));
+        comicSpinRemaining_ -= step;
+        curr_.angularVel = glm::vec3{0.0f};
+        freeRotation = rotationBudget;
+    }
+    else if (!manualAlignment && !wallRiding_)
     {
         const float angSpeed = glm::length(curr_.angularVel);
         if (angSpeed > 1e-4f)
@@ -883,7 +926,7 @@ void TankEntity::applyDrive(
     const float heightNow = std::max(0.0f, curr_.bodyPos.y - (surfaceBelow + minClearanceNow));
 
     // Begin reducing free rotation at the apex. Contact height still comes from the rotating hull.
-    if (!manualAlignment && !wallRiding_ && curr_.velocity.y <= 0.0f)
+    if (!manualAlignment && !wallRiding_ && !comicSpinning && curr_.velocity.y <= 0.0f)
     {
         if (landingStartHeight_ == 0.0f)
         {
@@ -930,6 +973,7 @@ void TankEntity::applyDrive(
         recoilHopActive_ = false;
         launchLock_ = 0.0f;
         comicFlight_ = false;
+        comicSpinRemaining_ = 0.0f;
         airRecoilCount_ = 0;
         curr_.onRamp = ramp && ramp->containsXZ(curr_.bodyPos.x, curr_.bodyPos.z) && resolvedSurface > 0.01f;
         curr_.bodyPitch = 0.0f;

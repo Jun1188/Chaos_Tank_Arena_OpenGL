@@ -1142,8 +1142,8 @@ void ArenaScene::explodeDrum(Drum& drum)
         if (&tank == &player_)
         {
             // Player gets the exaggerated cartoon launch: even the rim of the blast throws it clear.
-            const float punch = 0.55f + 0.45f * strength;
-            tank.applyComicLaunch(glm::vec3{away.x, 0.0f, away.y}, 19.0f * punch, 17.0f * punch, 4.6f * punch, 0.9f);
+            const float punch = 0.6f + 0.5f * strength;
+            tank.applyComicLaunch(ComicImpact::Blast, glm::vec3{away.x, 0.0f, away.y}, punch);
             tank.applyDamage(static_cast<int>(45.0f * strength));
             return;
         }
@@ -1530,6 +1530,9 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
     frame.hasImpact = aim.hit;
     frame.playerDriveInput = playerDriveInput_;
     frame.motionBlurWeight = motionBlurWeight_;
+    frame.playerComicLaunch = (player_.alive() && player_.isComicLaunched())
+        ? (player_.comicSpinProgress() > 0.0f ? 1.0f : 0.55f)
+        : 0.0f;
     // The renderer hides whatever sits between the camera and the player's hull.
     frame.hasCameraFocus = player_.alive();
     frame.cameraFocusPos = player_.evaluatePose(alpha, rampNear(player_.position())).bodyOBB.center;
