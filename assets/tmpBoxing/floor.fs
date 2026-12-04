@@ -177,7 +177,11 @@ void main()
 
     vec3 geomNormal = vec3(0.0, 1.0, 0.0);
     vec4 lightSpacePos = u_LightSpaceMatrix * vec4(displacedWorldPos, 1.0);
-    vec3 lightDirection = normalize(vec3(-0.5, 1.0, 0.7));
+    // Diffuse uses the same sun as the shadow map (ShadowMap::SetLightDirection -> u_ShadowLightDir).
+    // Fallback keeps the old constant when a program never received ApplyUniforms().
+    vec3 lightDirection = dot(u_ShadowLightDir, u_ShadowLightDir) > 1e-6
+        ? normalize(u_ShadowLightDir)
+        : normalize(vec3(-0.5, 1.0, 0.7));
     float diffuse = max(dot(shadingNormal, lightDirection), 0.0);
     diffuse *= 1.0 - ComputeShadow(lightSpacePos, geomNormal); // [render:shadow]
 

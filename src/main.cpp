@@ -463,8 +463,8 @@ void Application::OnInit()
     g_Runtime.scene.reset(shared::MatchOutcome::Title);
     const glm::vec2 mapExtent = g_Runtime.scene.mapHalfExtents();
     render::MainLightShadow().SetCoverage({0.0f, 1.5f, 0.0f}, std::max(mapExtent.x, mapExtent.y) + 6.0f);
-    // [render:shadow] One sun direction for the shadow map; keep it equal to the diffuse direction
-    // hardcoded in tank.fs / floor.fs (vec3(-0.5, 1.0, 0.7)) so lit sides and shadows agree.
+    // [render:shadow] One sun for shadows and diffuse: tank.fs / floor.fs read u_ShadowLightDir,
+    // so changing this direction moves both the lit sides and the shadows together.
     render::MainLightShadow().SetLightDirection({-0.5f, 1.0f, 0.7f});
     resetArenaCamera(m_Cameras[0]);
     g_Runtime.latestFrame = g_Runtime.scene.buildFrame(0.0f);
