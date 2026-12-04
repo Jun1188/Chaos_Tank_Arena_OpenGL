@@ -346,6 +346,8 @@ void SandTankModel::draw(const game::TankPose& pose, const glm::vec3& tint,
 
     const int redLocation = glGetUniformLocation(program_, "redOverlayAlpha");
     glUniform1f(redLocation, redOverlayAlpha);
+    if (const int parallaxLoc = glGetUniformLocation(program_, "u_ParallaxEnabled"); parallaxLoc >= 0)
+        glUniform1i(parallaxLoc, 0);
     const glm::mat4 flipYawPi = glm::rotate(glm::mat4{1.0f}, glm::pi<float>(), glm::vec3{0.0f, 1.0f, 0.0f});
     glActiveTexture(GL_TEXTURE0);
 
@@ -419,6 +421,19 @@ void SandTankModel::drawStatic(const glm::mat4& worldMatrix, const glm::vec3& ti
     const int redLocation = glGetUniformLocation(program_, "redOverlayAlpha");
     if (redLocation >= 0)
         glUniform1f(redLocation, redOverlayAlpha);
+    if (const int parallaxLoc = glGetUniformLocation(program_, "u_ParallaxEnabled"); parallaxLoc >= 0)
+    {
+        const bool parallaxActive = parallaxEnabled_ && !render::MainLightShadow().InDepthPass();
+        glUniform1i(parallaxLoc, parallaxActive ? 1 : 0);
+        if (parallaxActive)
+        {
+            if (const int camPosLoc = glGetUniformLocation(program_, "u_CameraPos"); camPosLoc >= 0)
+            {
+                const glm::vec3 camPos{glm::inverse(view)[3]};
+                glUniform3fv(camPosLoc, 1, glm::value_ptr(camPos));
+            }
+        }
+    }
 
     glActiveTexture(GL_TEXTURE0);
     for (std::size_t i = 0; i < nodes_.size(); ++i)

@@ -172,6 +172,8 @@ bool PreviewRenderer::init()
     // Chevron points +Z in the file; the lane marks point -Z.
     loadProp(laneMarkerModel_, "assets/props/lane-marker-chevron.glb", rotateY180 * unitCubeFromProp({0.833f, 0.153f, 1.0f}));
     loadProp(floorTileModel_, "assets/props/floor-tile-desert.glb", unitCubeFromProp(kFloorTileDims));
+    if (floorTileModel_)
+        floorTileModel_->setParallaxEnabled(true);
     // Temporary VFX meshes until the render module loads assets/vfx itself.
     loadProp(explosionCoreModel_, "assets/vfx/explosion-fireball.glb", unitCubeFromProp(kFireballDims));
     // shock-ring.glb stands upright in XY (1.0 x 0.8072 x 0.45, bottom y=0); lay flat in XZ with bottom y=0 before unit-cube mapping.
@@ -596,9 +598,9 @@ void PreviewRenderer::drawShadowCasters(const game::PreviewFrame& frame, const g
     const bool rampModelReady = rampModel_ && rampModel_->ready();
     for (const game::PreviewBoxItem& box : frame.boxes)
     {
-        const bool vfx = box.modelKind == shared::BoxModelKind::ExplosionCore
+        const bool skipShadow = box.modelKind == shared::BoxModelKind::ExplosionCore
             || box.modelKind == shared::BoxModelKind::ShockRing;
-        if (!box.wireframe && !vfx)
+        if (!box.wireframe && !skipShadow)
             drawPropItem(box, lightView, lightProjection, 1.0f);
     }
 

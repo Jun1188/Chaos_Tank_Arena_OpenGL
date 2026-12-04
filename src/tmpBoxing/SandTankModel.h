@@ -36,6 +36,7 @@ public:
         const std::string& fragmentPath,
         const glm::mat4& localRootTransform = glm::mat4{1.0f});
     bool ready() const { return program_ != 0 && !nodes_.empty(); }
+    void setParallaxEnabled(bool enabled) { parallaxEnabled_ = enabled; }
     void draw(const game::TankPose& pose, const glm::vec3& tint,
         const glm::mat4& view, const glm::mat4& projection,
         float alpha = 1.0f, TankRenderFilter filter = TankRenderFilter::All, float redOverlayAlpha = 0.0f);
@@ -71,6 +72,7 @@ private:
     void releaseGpu();
     void appendNode(const aiNode& node, const aiScene& scene, int parent);
     RigMode rigMode_{RigMode::SandTank};
+    bool parallaxEnabled_{false};
     glm::mat4 localRootTransform_{1.0f};
     unsigned int program_{0};
     unsigned int fallbackWhiteTex_{0};

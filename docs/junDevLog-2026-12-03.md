@@ -46,3 +46,8 @@
 - 바닥 단색화: `assets/props/floor-tile-desert.glb` 텍스처를 휘도×모래색`(1.0, 0.86, 0.66)` 단색으로 재착색하고 타일 회전 없이 같은 방향으로 배치.
 - 폭발 색·VFX 텍스처 재착색: 폭발 버스트 색을 단일 주황`(1.0, 0.50, 0.12)`으로 통일하고, `assets/vfx/explosion-fireball.glb`·`shock-ring.glb`(1K JPEG, 금속 0·거칠기 0.85) 텍스처를 단일 주황으로 재착색. `tmpBoxing` 임시 렌더러에서 `ExplosionCore`·`ShockRing`으로 표시.
 - 충격파 링 눕힘: `assets/vfx/shock-ring.glb`가 XY 평면에 세워져 있어(`1.0 × 0.8072 × 0.45`, 바닥 `y=0`), `PreviewRenderer` 로드 시 중심`(0, 0.4036, 0)` 기준 X축 `−90°` 회전 후 바닥 `y=0` 평행이동을 적용하고 `kShockRingDims`를 `{1.0f, 0.45f, 0.8072f}`로 맞춰 `unitCubeFromProp`에서 XZ가 1:1 원형으로 보이게 함.
+
+## 8. 바닥 패럴랙스
+- **바닥 패럴랙스 매핑(POM)**: `src/render`는 `assets/tanks/tank.vs`·`tank.fs`를 사용하지 않으므로(임시 렌더러 전용) `assets/tanks/tank.fs`에 `u_ParallaxEnabled`·`u_CameraPos` 분기를 추가하고, `PreviewRenderer`의 `floorTileModel_`에서만 활성화했다(`ShadowMap::InDepthPass()` 중과 다른 모든 모델은 비활성). 별도 높이맵 없이 기본색 텍스처의 휘도(`dot(rgb, vec3(0.299, 0.587, 0.114))`)를 높이로 사용하며(밝을수록 높음), 프래그먼트 셰이더에서 `dFdx`/`dFdy`(위치·UV)로 TBN을 구성해 시야각 가변 레이어 POM(`textureGrad` + 마지막 두 레이어 선형 보간)과 높이 기울기 기반 노멀 교란을 적용한다.
+  - 상수 (`assets/tanks/tank.fs`): `kParallaxHeightScale = 0.035`, `kParallaxMinLayers = 8.0`, `kParallaxMaxLayers = 24.0`, `kParallaxNormalStrength = 1.6`.
+- 풀 8방향 빌보드(임포스터)는 사용자 결정으로 취소되어 제거했다.
