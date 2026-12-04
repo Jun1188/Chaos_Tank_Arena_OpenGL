@@ -10,6 +10,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <chrono>
 #include <fstream>
 #include <sstream>
 
@@ -193,6 +194,8 @@ void LiveClient::poll(double now)
     hasWriteTime_ = true;
     hasTelemetry_ = true;
     lastTelemetryRecvTime_ = now;
+    fileAgeAtReceipt_ = std::max(0.0,
+        std::chrono::duration<double>(std::filesystem::file_time_type::clock::now() - writeTime).count());
 
     if (const auto* frame = telemetry_.find("frame"); frame && frame->isObject())
     {

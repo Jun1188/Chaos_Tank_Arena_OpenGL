@@ -28,6 +28,7 @@ class LiveClient
 {
 public:
     static constexpr int kHistorySize = 600;
+    static constexpr double kDefaultTelemetryStaleSeconds = 1.5;
 
     LiveClient();
 
@@ -37,7 +38,8 @@ public:
     bool hasTelemetry() const { return hasTelemetry_; }
     int telemetrySeq() const { return lastTelemetrySeq_; }
     double lastTelemetryAge(double now) const;
-    bool isConnected(double now) const { return hasTelemetry_ && lastTelemetryAge(now) < 1.5; }
+    double telemetryFileAge(double now) const { return lastTelemetryAge(now) + fileAgeAtReceipt_; }
+    bool isConnected(double now) const { return hasTelemetry_ && lastTelemetryAge(now) < kDefaultTelemetryStaleSeconds; }
     double currentTime() const { return lastNow_; }
 
     void setParam(const std::string& name, double value);
@@ -67,6 +69,7 @@ private:
     int lastTelemetrySeq_{-1};
     double lastPollTime_{-1.0};
     double lastTelemetryRecvTime_{0.0};
+    double fileAgeAtReceipt_{0.0};
     double lastNow_{0.0};
 
     int tuningSeq_{0};

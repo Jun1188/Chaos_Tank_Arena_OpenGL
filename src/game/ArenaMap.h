@@ -6,6 +6,7 @@
 namespace game::arena_map
 {
 struct Point { float x, z; };
+struct Goal { float x, z; };
 struct Spawn { float x, z, degrees; };
 struct Box { float x, z, width, depth, height; };
 struct Ramp { float x, z, width, length, height; };

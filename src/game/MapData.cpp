@@ -165,6 +165,8 @@ const MapData& builtInMap()
         m.width = arena_map::mapWidth;
         m.depth = arena_map::mapDepth;
         m.player = arena_map::player;
+        if (arena_map::kHasGoal)
+            m.goal = glm::vec2{arena_map::goal.x, arena_map::goal.z};
         m.barricade = arena_map::barricade;
         m.walls.assign(arena_map::walls.begin(), arena_map::walls.end());
         m.ramps.assign(arena_map::ramps.begin(), arena_map::ramps.end());
@@ -194,11 +196,24 @@ bool parseMap(const json::Value& doc, MapData& out, std::string& error)
         error = "map root must be an object";
         return false;
     }
-    if (!r.number(doc, "version", "map", 1.0f, 1.0f, version) || !r.number(doc, "width", "map", 16.0f, 256.0f, m.width)
-        || !r.number(doc, "depth", "map", 16.0f, 256.0f, m.depth) || !r.number(doc, "cellSize", "map", 0.25f, 16.0f, cell))
+    if (!r.number(doc, "version", "map", 1.0f, 1.0f, version) || !r.number(doc, "width", "map", 16.0f, 320.0f, m.width)
+        || !r.number(doc, "depth", "map", 16.0f, 320.0f, m.depth) || !r.number(doc, "cellSize", "map", 0.25f, 16.0f, cell))
         return false;
     r.halfWidth = m.width * 0.5f;
     r.halfDepth = m.depth * 0.5f;
+
+    if (const json::Value* goal = doc.find("goal"))
+    {
+        if (!goal->isObject())
+        {
+            error = "goal must be an object";
+            return false;
+        }
+        arena_map::Point point{};
+        if (!r.point(*goal, "goal", 0.0f, 0.0f, point))
+            return false;
+        m.goal = glm::vec2{point.x, point.z};
+    }
 
     const json::Value* player = doc.find("player");
     const json::Value* cover = doc.find("barricade");

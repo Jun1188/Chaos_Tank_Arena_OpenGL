@@ -37,6 +37,14 @@ assimp
 
 ## 맵 에디터
 
+기본 맵은 240 × 300 m 던전이다. 남쪽 시작방과 북쪽 목표방을 폭 12 m인 복도와 문으로 연결한다. 두 에디터의 노란 깃발은 선택 필드 `goal: {"x": ..., "z": ...}`의 위치를 표시한다. `goal`이 없는 맵도 열 수 있다.
+
+저장소 루트에서 아래 명령을 실행하면 기본 시드 `4817`로 `assets/maps/arena.json`을 다시 생성한다. `-OutputMap`으로 다른 저장 경로를, `-Seed`로 방의 크기·벽 높이·나무통 배치를 바꿀 수 있다.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Generate-DungeonMap.ps1
+```
+
 1. Edge 또는 Chrome에서 [맵 에디터](tools/map-editor.html)를 열고 **JSON 열기**로 저장소의 [arena.json](assets/maps/arena.json)을 선택한다.
 2. 평면도에서 벽·경사로·적·나무통을 배치한다. 플레이어 시작점, 적 순찰점, 바리케이드와 바닥 표식도 편집할 수 있다. 선택 속성에서 벽·경사로의 너비·길이·높이를 조절한다. 높이 맵은 구조물 높이와 경사로의 북쪽 상승을 색으로 보여준다.
 3. **JSON 저장**을 눌러 같은 파일에 쓴다. 브라우저가 쓰기 권한을 요청하면 해당 파일을 허용한다. 직접 저장을 지원하지 않는 브라우저에서는 **사본 다운로드** 후 `assets/maps/arena.json`을 교체한다.

@@ -4,6 +4,9 @@
 #include "game/ArenaMap.h"
 #include "game/MiniJson.h"
 
+#include <glm/vec2.hpp>
+
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -39,6 +42,7 @@ struct MapData
     std::vector<arena_map::Point> laneMarks;
     std::vector<EnemyDef> enemies;
     std::string source{"built-in"};
+    std::optional<glm::vec2> goal; // XZ flag position.
 };
 
 // Samples a cardinal (Catmull-Rom) spline through `control`. Closed paths wrap; open paths are returned

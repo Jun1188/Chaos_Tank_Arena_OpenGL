@@ -679,7 +679,7 @@ void drawMapPanel(LiveClient& client)
         {
             gState.panX = 0.0f;
             gState.panZ = 0.0f;
-            gState.zoom = std::clamp(std::min((cw - 32.0f) / mapW, (ch - 32.0f) / mapD), 1.5f, 40.0f);
+            gState.zoom = std::clamp(std::min((cw - 32.0f) / mapW, (ch - 32.0f) / mapD), 0.5f, 40.0f);
             gState.viewFitted = true;
         }
 
@@ -702,7 +702,7 @@ void drawMapPanel(LiveClient& client)
         // 마우스 휠 줌(커서 기준)
         if (hovered && io.MouseWheel != 0.0f)
         {
-            const float newZoom = std::clamp(gState.zoom * std::pow(1.15f, io.MouseWheel), 1.2f, 60.0f);
+            const float newZoom = std::clamp(gState.zoom * std::pow(1.15f, io.MouseWheel), 0.5f, 60.0f);
             gState.panX = mouseWorld.x - (io.MousePos.x - origin.x) / newZoom;
             gState.panZ = mouseWorld.y - (io.MousePos.y - origin.y) / newZoom;
             gState.zoom = newZoom;
@@ -998,6 +998,21 @@ void drawMapPanel(LiveClient& client)
             const float rad = yaw * (kPi / 180.0f);
             const ImVec2 dirEnd(c.x - std::sin(rad) * (r * 1.5f), c.y - std::cos(rad) * (r * 1.5f));
             dl->AddLine(c, dirEnd, IM_COL32(235, 255, 250, 255), 2.0f);
+        }
+
+        if (const auto* goal = gState.doc.find("goal"); goal && goal->isObject())
+        {
+            const auto* x = goal->find("x");
+            const auto* z = goal->find("z");
+            if (x && x->isNumber() && z && z->isNumber())
+            {
+                const ImVec2 c = toScreen(static_cast<float>(x->n), static_cast<float>(z->n));
+                const ImVec2 top(c.x, c.y - 14.0f);
+                const ImU32 color = IM_COL32(255, 215, 106, 255);
+                dl->AddLine(c, top, color, 2.0f);
+                dl->AddTriangleFilled(top, ImVec2(c.x + 11.0f, c.y - 10.0f),
+                    ImVec2(c.x, c.y - 6.0f), color);
+            }
         }
 
         // telemetry.entities 반투명 점 오버레이

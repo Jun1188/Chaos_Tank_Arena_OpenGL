@@ -1,6 +1,7 @@
 ﻿// 아레나 재컴파일 패널: 편집 저장 -> quit_game -> 게임 종료 대기 -> MSBuild(백그라운드 스레드) -> 성공 시 게임 재실행
 #include "LiveClient.h"
 #include "Panels.h"
+#include "RepoRoot.h"
 
 #include "imgui.h"
 
@@ -194,6 +195,8 @@ fs::path exeDirectory()
     return fs::path(buf).parent_path();
 }
 
+} // namespace
+
 // The editor normally runs with the repository root as working directory (LocalDebuggerWorkingDirectory).
 // When started from build/x64/<config>/ directly, walk up from the executable instead.
 fs::path findRepoRoot()
@@ -217,6 +220,8 @@ fs::path findRepoRoot()
     return {};
 }
 
+namespace
+{
 // Running ChaosTankArena.exe instances built from this repository (image path under <root>/build).
 std::vector<HANDLE> findGameProcesses(const fs::path& root)
 {
