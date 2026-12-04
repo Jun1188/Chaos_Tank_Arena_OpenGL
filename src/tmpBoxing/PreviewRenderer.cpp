@@ -244,13 +244,46 @@ bool PreviewRenderer::CameraFocusCull::blocksMatrix(const glm::mat4& worldMatrix
 {
     if (!active)
         return false;
-    shared::OBB bounds{};
-    if (!boxMatrixToOBB(worldMatrix, bounds))
+    // Keep anything whose far side reaches the player's depth (minus a margin): only geometry fully
+    // in front of the player can hide it.
+    constexpr float kDepthMargin = 0.35f;
+    const glm::vec4 focusView = view * glm::vec4{focusPos, 1.0f};
+    const float focusDepth = -focusView.z;
+    if (focusDepth <= 0.05f)
         return false;
-    bounds.halfExtents += glm::vec3{radius};
-    float fraction{};
-    glm::vec3 normal{};
-    return game::Physics::intersectSegmentOBB(camPos, focusPos, bounds, fraction, normal);
+
+    const glm::mat4 viewProjection = projection * view;
+    float maxDepth = -1e30f;
+    glm::vec2 ndcMin{1e30f};
+    glm::vec2 ndcMax{-1e30f};
+    bool crossesCamera = false;
+    for (int i = 0; i < 8; ++i)
+    {
+        const glm::vec4 local{(i & 1) ? 0.5f : -0.5f, (i & 2) ? 0.5f : -0.5f, (i & 4) ? 0.5f : -0.5f, 1.0f};
+        const glm::vec4 world = worldMatrix * local;
+        maxDepth = std::max(maxDepth, -(view * world).z);
+        const glm::vec4 clip = viewProjection * world;
+        if (clip.w <= 0.05f)
+        {
+            crossesCamera = true;
+            continue;
+        }
+        const glm::vec2 ndc = glm::vec2{clip} / clip.w;
+        ndcMin = glm::min(ndcMin, ndc);
+        ndcMax = glm::max(ndcMax, ndc);
+    }
+    if (maxDepth >= focusDepth - kDepthMargin)
+        return false;
+    if (crossesCamera)
+        return true; // wraps around the camera while still in front of the player
+
+    // Screen-space overlap with the player's projected circle.
+    const glm::vec4 focusClip = projection * focusView;
+    const glm::vec2 focusNdc = glm::vec2{focusClip} / focusClip.w;
+    const glm::vec2 focusRadiusNdc{radius * projection[0][0] / focusClip.w, radius * projection[1][1] / focusClip.w};
+    const glm::vec2 nearest = glm::clamp(focusNdc, ndcMin, ndcMax);
+    const glm::vec2 delta = (nearest - focusNdc) / glm::max(focusRadiusNdc, glm::vec2{1e-4f});
+    return glm::dot(delta, delta) <= 1.0f;
 }
 
 bool PreviewRenderer::CameraFocusCull::blocksBox(const game::PreviewBoxItem& box) const
@@ -351,7 +384,14 @@ void PreviewRenderer::drawFloorPlane(
     if (floorUniforms_.view >= 0)
         glUniformMatrix4fv(floorUniforms_.view, 1, GL_FALSE, glm::value_ptr(view));
     if (floorUniforms_.model >= 0)
-        glUniformMatrix4fv(floorUniforms_.model, 1, GL_FALSE, glm::value_ptr(box.worldMatrix));
+    {
+        // POM draws the relief below the plane (depth 0..kFloorParallaxScale * kFloorTexWorldSize in
+        // floor.fs = 0.04 * 6 m). Lift the plane by half that depth so the relief's mid height sits on
+        // the physics ground (y = 0) and tanks do not look like they float above sunken sand.
+        constexpr float kFloorReliefLift = 0.5f * 0.04f * 6.0f;
+        const glm::mat4 liftedModel = glm::translate(glm::mat4{1.0f}, glm::vec3{0.0f, kFloorReliefLift, 0.0f}) * box.worldMatrix;
+        glUniformMatrix4fv(floorUniforms_.model, 1, GL_FALSE, glm::value_ptr(liftedModel));
+    }
     if (floorUniforms_.cameraPos >= 0)
         glUniform3fv(floorUniforms_.cameraPos, 1, glm::value_ptr(camPos));
     if (floorUniforms_.albedoMap >= 0)
@@ -678,7 +718,9 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
         frame.hasCameraFocus,
         camPos,
         frame.cameraFocusPos,
-        std::max(frame.cameraFocusRadius, 0.0f)};
+        std::max(frame.cameraFocusRadius, 0.0f),
+        view,
+        projection};
     const auto occludesTarget = [&](const shared::OBB& box)
     {
         if (!ghostPassActive)

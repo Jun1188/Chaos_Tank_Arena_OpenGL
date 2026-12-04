@@ -386,8 +386,8 @@ void ArenaScene::updateRealTime(
 {
     ++stateRevision_;
     const float clampedDt = std::clamp(rawDt, 0.0f, 0.1f);
-    // Motion blur only at normal speed: fade the afterimage out fast whenever time is slowed.
-    const float blurTarget = (timeScale() >= 0.995f) ? 1.0f : 0.0f;
+    // Aim (trickshot) slow-motion turns the motion blur off; the light dash slow keeps it.
+    const float blurTarget = (trickshot_.timeScale() >= 0.995f) ? 1.0f : 0.0f;
     const float blurRate = (blurTarget < motionBlurWeight_) ? 18.0f : 6.0f;
     motionBlurWeight_ += (blurTarget - motionBlurWeight_) * (1.0f - std::exp(-blurRate * clampedDt));
     for (ExplosionBurst& burst : explosionBursts_)

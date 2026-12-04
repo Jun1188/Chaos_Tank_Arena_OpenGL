@@ -40,12 +40,16 @@ private:
         bool intersectsSphere(const glm::vec3& center, float radius) const;
     };
 
+    // Hides geometry that lies entirely between the camera and the player (view depth) and covers the
+    // player on screen. Anything reaching the player's depth or beyond (a ramp under the player) stays.
     struct CameraFocusCull
     {
         bool active{false};
         glm::vec3 camPos{0.0f};
         glm::vec3 focusPos{0.0f};
         float radius{0.0f};
+        glm::mat4 view{1.0f};
+        glm::mat4 projection{1.0f};
 
         bool blocksMatrix(const glm::mat4& worldMatrix) const;
         bool blocksBox(const game::PreviewBoxItem& box) const;
