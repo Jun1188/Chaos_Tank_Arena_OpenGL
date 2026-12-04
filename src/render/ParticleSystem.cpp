@@ -347,6 +347,121 @@ namespace render
 			break;
 		}
 
+		case FxKind::DrumExplosion:
+		{
+			// Oil drum: bigger, lower and darker than the tank Explosion. ~85 particles per drum,
+			// so a chain of drums 0.13 s apart stays well inside the 4096 pool.
+			// e.position is the drum center; the ground sits roughly one half-height below it.
+			const glm::vec3 up{ 0.0f, 1.0f, 0.0f };
+			const glm::vec3 ground = e.position - glm::vec3{ 0.0f, 0.8f * s, 0.0f };
+
+			Particle core{}; // Big flash.
+			core.position = e.position + glm::vec3{ 0.0f, 0.3f * s, 0.0f };
+			core.colorStart = { 1.0f, 0.92f, 0.65f, 1.0f };
+			core.colorEnd = { 1.0f, 0.35f, 0.05f, 0.0f };
+			core.sizeStart = 1.8f * s;
+			core.sizeEnd = 6.0f * s;
+			core.maxLife = 0.30f;
+			Emit(core);
+
+			// Mushroom column: fire rising in a narrow cone.
+			for (int i = 0; i < 24; ++i)
+			{
+				Particle p{};
+				p.position = e.position + RandDir() * 0.3f * s;
+				p.velocity = RandDirAround(up, 0.55f) * Rand(4.0f, 10.0f) * s;
+				p.colorStart = { 1.0f, Rand(0.6f, 0.85f), 0.25f, 1.0f };
+				p.colorEnd = { 0.9f, 0.18f, 0.03f, 0.0f };
+				p.sizeStart = Rand(0.8f, 1.4f) * s;
+				p.sizeEnd = p.sizeStart * 0.5f;
+				p.maxLife = Rand(0.45f, 0.8f);
+				p.drag = 3.0f;
+				p.gravity = -1.5f; // Hot air keeps lifting.
+				p.rotation = Rand(0.0f, 2.0f * kPi);
+				p.rotationSpeed = Rand(-3.0f, 3.0f);
+				Emit(p);
+			}
+
+			// Fire ring rolling out along the ground.
+			for (int i = 0; i < 16; ++i)
+			{
+				const float a = (2.0f * kPi * i) / 16.0f + Rand(-0.15f, 0.15f);
+				const glm::vec3 out{ std::cos(a), 0.0f, std::sin(a) };
+				Particle p{};
+				p.position = ground + out * 0.5f * s + glm::vec3{ 0.0f, 0.25f * s, 0.0f };
+				p.velocity = (out * Rand(6.0f, 9.0f) + glm::vec3{ 0.0f, Rand(0.3f, 1.0f), 0.0f }) * s;
+				p.colorStart = { 1.0f, Rand(0.55f, 0.75f), 0.2f, 1.0f };
+				p.colorEnd = { 0.8f, 0.15f, 0.02f, 0.0f };
+				p.sizeStart = Rand(0.7f, 1.0f) * s;
+				p.sizeEnd = p.sizeStart * 0.6f;
+				p.maxLife = Rand(0.35f, 0.55f);
+				p.drag = 4.5f;
+				p.rotation = Rand(0.0f, 2.0f * kPi);
+				Emit(p);
+			}
+
+			// Thick black oil smoke, slow and long-lived.
+			for (int i = 0; i < 18; ++i)
+			{
+				Particle p{};
+				p.position = e.position + RandDir() * 0.6f * s + glm::vec3{ 0.0f, 0.5f * s, 0.0f };
+				p.velocity = (RandDirAround(up, 0.9f) * Rand(0.8f, 2.2f) + glm::vec3{ 0.0f, 0.8f, 0.0f }) * s;
+				const float g = Rand(0.05f, 0.12f);
+				p.colorStart = { g, g, g, 0.8f };
+				p.colorEnd = { g * 1.5f, g * 1.5f, g * 1.5f, 0.0f };
+				p.sizeStart = Rand(0.9f, 1.4f) * s;
+				p.sizeEnd = p.sizeStart * 3.5f;
+				p.maxLife = Rand(2.0f, 3.0f);
+				p.gravity = -0.5f;
+				p.drag = 1.5f;
+				p.rotation = Rand(0.0f, 2.0f * kPi);
+				p.rotationSpeed = Rand(-0.6f, 0.6f);
+				p.blend = ParticleBlend::Alpha;
+				p.shape = ParticleShape::Puff;
+				Emit(p);
+			}
+
+			// Brown wood splinters (fall with gravity).
+			for (int i = 0; i < 14; ++i)
+			{
+				Particle p{};
+				p.position = e.position;
+				p.velocity = RandDirAround(up, 1.4f) * Rand(5.0f, 11.0f) * s;
+				const glm::vec3 wood{ Rand(0.32f, 0.45f), Rand(0.20f, 0.27f), Rand(0.10f, 0.14f) };
+				p.colorStart = { wood, 1.0f };
+				p.colorEnd = { wood * 0.6f, 0.0f };
+				p.sizeStart = p.sizeEnd = Rand(0.15f, 0.3f) * s;
+				p.maxLife = Rand(1.0f, 1.6f);
+				p.gravity = 9.8f;
+				p.drag = 0.6f;
+				p.rotationSpeed = Rand(-10.0f, 10.0f);
+				p.blend = ParticleBlend::Alpha;
+				p.shape = ParticleShape::Puff;
+				Emit(p);
+			}
+
+			// Low dust ring on the ground.
+			for (int i = 0; i < 12; ++i)
+			{
+				const float a = (2.0f * kPi * i) / 12.0f + Rand(-0.1f, 0.1f);
+				const glm::vec3 out{ std::cos(a), 0.0f, std::sin(a) };
+				Particle p{};
+				p.position = ground + out * 0.8f * s + glm::vec3{ 0.0f, 0.1f, 0.0f };
+				p.velocity = (out * Rand(3.5f, 5.5f) + glm::vec3{ 0.0f, Rand(0.2f, 0.6f), 0.0f }) * s;
+				p.colorStart = { 0.55f, 0.48f, 0.38f, 0.55f };
+				p.colorEnd = { 0.50f, 0.45f, 0.36f, 0.0f };
+				p.sizeStart = Rand(0.6f, 0.9f) * s;
+				p.sizeEnd = p.sizeStart * 3.0f;
+				p.maxLife = Rand(0.8f, 1.2f);
+				p.drag = 2.5f;
+				p.rotation = Rand(0.0f, 2.0f * kPi);
+				p.blend = ParticleBlend::Alpha;
+				p.shape = ParticleShape::Puff;
+				Emit(p);
+			}
+			break;
+		}
+
 		case FxKind::ImpactSpark:
 			sparks(12, 4.0f, 9.0f, 0.9f);
 			fire(4, 1.0f, 3.0f, 0.8f, 0.3f, 0.5f, 0.08f, 0.15f);

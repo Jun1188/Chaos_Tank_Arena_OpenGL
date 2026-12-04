@@ -1,23 +1,14 @@
 ﻿#pragma once
 #include "render/ParticleSystem.h"
-#include <cstdint>
-#include <vector>
+#include "shared/RenderBridge.h"
 
-namespace game
-{
-	class ArenaScene;
-	struct PreviewFrame;
-}
+#include <vector>
 
 namespace render
 {
-	// Reads game state and turns it into particle events (game code untouched).
-	// - New projectile      -> MuzzleFlash
-	// - Enemy hit (frameHits) -> Explosion
-	// - Projectile removed  -> ImpactSpark (not on lifetime expiry)
-	// - Projectile in flight -> smoke trail + head billboard
-	// - Player takeoff/landing -> Dust
-	// [temp] Once RenderBridge.h FXEvent is agreed, take those events and call EmitBurst instead of Collect.
+	// Owns the particle pool and the per-frame effects that only need shared render data.
+	// One-shot bursts come from shared::FXEvent (mapped in main.cpp updateFrameEffects),
+	// so this class does not read game types.
 	class ParticleFx
 	{
 	public:
@@ -25,29 +16,16 @@ namespace render
 		void Shutdown();
 		void Reset();
 
-		// main.cpp: call right after buildFrame(), before clearFrameHits() (reads frameHits).
-		void Update(const game::ArenaScene& scene, const game::PreviewFrame& frame, float rawDeltaTime);
+		// Ages particles. Pass the time-scaled delta so slow-mo slows particles too.
+		void Update(float scaledDeltaTime);
+		// Shell head billboard + smoke trail for every shell in flight (call after Update).
+		void EmitShellTrails(const std::vector<shared::ShellView>& shells, float scaledDeltaTime);
 		void Draw(const glm::mat4& view, const glm::mat4& projection);
 
 		ParticleSystem& System() { return particles; }
 
 	private:
-		struct TrackedShot
-		{
-			std::uint32_t ownerId{ 0 };
-			glm::vec3 velocity{ 0.0f };
-			glm::vec3 position{ 0.0f };
-			float remainingLife{ 0.0f };
-			bool matched{ false };
-		};
-
-		void CollectShots(const game::ArenaScene& scene, float scaledDt);
-
 		ParticleSystem particles;
-		std::vector<TrackedShot> prevShots;
-		bool prevAirborne{ false };
-		float airMaxHeight{ 0.0f };
-		bool debugKeyHeld{ false };
 		float trailTimer{ 0.0f };
 	};
 }

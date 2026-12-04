@@ -2149,7 +2149,7 @@ void runCp04UnitChecks()
             testScene.updateDrums(kDrumPrimeSeconds);
             for (const shared::FXEvent& fx : testScene.consumeEffects())
             {
-                if (fx.kind == shared::FXKind::Explosion && fx.sourceId == firstId)
+                if (fx.kind == shared::FXKind::DrumExplosion && fx.sourceId == firstId)
                     ++firstDrumExplosions;
             }
         }

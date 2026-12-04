@@ -52,6 +52,7 @@ namespace render
 		LightHandle SpawnFlash(const glm::vec3& pos, const glm::vec3& color, float intensity, float ttl, float radius = 6.0f);
 		LightHandle SpawnMuzzleFlash(const glm::vec3& pos);
 		LightHandle SpawnExplosion(const glm::vec3& pos);
+		LightHandle SpawnDrumExplosion(const glm::vec3& pos); // Bigger and longer than SpawnExplosion.
 
 		void Update(float deltaTime);   // Ages, fades and frees expired lights.
 		void Upload();                  // Updates and binds the UBO (every frame before drawing).

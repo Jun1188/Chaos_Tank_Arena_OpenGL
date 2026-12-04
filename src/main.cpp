@@ -68,7 +68,6 @@ struct RuntimeState
     float mainCamFovDeg{45.0f};
     render::ParticleFx particleFx{}; // [render:particles]
     render::DynamicLightPool dynamicLights{}; // [render:dynamiclight]
-    float trailTimer{};
     bool debugBurstHeld{};
     game::LiveLink liveLink{}; // live editor bridge (docs/editor/LIVE_PROTOCOL.md)
     bool livePaused{false};
@@ -157,7 +156,7 @@ void updateFrameEffects(float rawDt)
     auto& runtime = g_Runtime;
     auto& particles = runtime.particleFx.System();
     const float scaledDt = rawDt * runtime.latestFrame.trickshot.timeScale;
-    particles.Update(scaledDt);
+    runtime.particleFx.Update(scaledDt);
     runtime.cameraShake.advance(rawDt);
     for (const auto& event : runtime.scene.consumeEffects())
     {
@@ -181,6 +180,17 @@ void updateFrameEffects(float rawDt)
             kind = render::FxKind::Explosion;
             runtime.dynamicLights.SpawnExplosion(event.position);
             break;
+        case shared::FXKind::DrumExplosion:
+        {
+            kind = render::FxKind::DrumExplosion;
+            runtime.dynamicLights.SpawnDrumExplosion(event.position);
+            // Shake fades out with distance from the player (none beyond 25 m).
+            const float distance = glm::distance(event.position, runtime.latestFrame.playerPos);
+            const float falloff = glm::clamp(1.0f - distance / 25.0f, 0.0f, 1.0f);
+            if (falloff > 0.0f)
+                runtime.cameraShake.impulse(0.5f * falloff, 0.8f * falloff);
+            break;
+        }
         case shared::FXKind::Landing:
             kind = render::FxKind::Dust;
             if (event.sourceId == runtime.scene.player().id())
@@ -190,16 +200,7 @@ void updateFrameEffects(float rawDt)
         }
         particles.EmitBurst({kind, event.position, event.direction, event.scale});
     }
-    runtime.trailTimer += scaledDt;
-    const bool emitSmoke = runtime.trailTimer >= 0.015f;
-    if (emitSmoke)
-        runtime.trailTimer = std::fmod(runtime.trailTimer, 0.015f);
-    for (const auto& shell : runtime.latestFrame.shells)
-    {
-        particles.AddBillboard(shell.position, 0.55f, {1, 0.8f, 0.4f, 1});
-        if (emitSmoke)
-            particles.EmitBurst({render::FxKind::Smoke, shell.position, -shell.velocity, 1.0f});
-    }
+    runtime.particleFx.EmitShellTrails(runtime.latestFrame.shells, scaledDt);
     GLFWwindow* window = glfwGetCurrentContext();
     const bool debugDown = runtime.latestFrame.matchOutcome == shared::MatchOutcome::Playing
         && window && glfwGetKey(window, GLFW_KEY_F11) == GLFW_PRESS;
@@ -547,7 +548,6 @@ void Application::Update()
         {
             g_Runtime.input.reset();
             g_Runtime.timeManager.reset();
-            g_Runtime.trailTimer = 0.0f;
             g_Runtime.presentedView.valid = false;
             g_Runtime.dynamicLights.Clear(); // [render:dynamiclight]
             g_Runtime.particleFx.Reset();

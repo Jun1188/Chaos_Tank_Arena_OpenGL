@@ -34,7 +34,7 @@ namespace render
 	};
 
 	// Value type mapping game events to render effects (stands in for spec FXEvent; switch to RenderBridge.h type later).
-	enum class FxKind { MuzzleFlash, Explosion, ImpactSpark, Smoke, Dust };
+	enum class FxKind { MuzzleFlash, Explosion, ImpactSpark, Smoke, Dust, DrumExplosion };
 
 	struct FxEvent
 	{
