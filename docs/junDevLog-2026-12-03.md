@@ -38,5 +38,11 @@
 - 배치 축소: 적 6→4, 통나무 14→9. 맵 추가 확대 ×1.25(외곽 71.5×126.75 m, depth 136).
 - 벽타기: 넉백 비행 중 조작 방향으로 벽에 닿으면 벽면을 따라 최소 14 m/s로 달림(최대 1.4 s, 초반 상승 후 1/4 중력). 입력 해제·접촉 상실·시간 초과 시 벽 반대로 튕겨 나가며 회전(`TankEntity::updateWallRide`).
 - agy 위임: 드럼통 파편 3종 시뮬레이션·렌더, 중형 호버 적(홀수 인덱스 적) 모델 연결.
-- 바닥: Meshy 사막 바닥 타일(`assets/props/floor-tile-desert.glb`)을 8 m 간격으로 깔고 90° 교차 회전.
+- 바닥: Meshy 사막 바닥 타일(`assets/props/floor-tile-desert.glb`)을 8 m 간격으로 깔고, 텍스처를 휘도×모래색(1.0, 0.86, 0.66) 단색으로 재착색한 뒤 타일 회전 없이 같은 방향으로 배치.
 - VFX는 렌더 담당 영역이라 `docs/reports/vfx-meshy-handoff-2026-12-03.md`로 인계.
+
+## 7. 후속 보정 (중형 적 스펙·바닥 단색화·VFX 정리)
+- 중형 적 스펙·모델 일치: `makeArenaHeavyEnemySpec`(샌드탱크 1.35배, 지상 탱크 스펙, `comicManeuvers=false`, HP 110·피해 14·재장전 2.8 s)을 적용하고 `EnemyEntity::heavy` 플래그로 스폰과 그리기 모델(`HoverEnemyHeavy`)을 일치시킴. `PreviewRenderer` 중형 적 모델 배율 `4.6` (`kHeavyHoverScale = 4.6f`).
+- 바닥 단색화: `assets/props/floor-tile-desert.glb` 텍스처를 휘도×모래색`(1.0, 0.86, 0.66)` 단색으로 재착색하고 타일 회전 없이 같은 방향으로 배치.
+- 폭발 색·VFX 텍스처 재착색: 폭발 버스트 색을 단일 주황`(1.0, 0.50, 0.12)`으로 통일하고, `assets/vfx/explosion-fireball.glb`·`shock-ring.glb`(1K JPEG, 금속 0·거칠기 0.85) 텍스처를 단일 주황으로 재착색. `tmpBoxing` 임시 렌더러에서 `ExplosionCore`·`ShockRing`으로 표시.
+- 충격파 링 눕힘: `assets/vfx/shock-ring.glb`가 XY 평면에 세워져 있어(`1.0 × 0.8072 × 0.45`, 바닥 `y=0`), `PreviewRenderer` 로드 시 중심`(0, 0.4036, 0)` 기준 X축 `−90°` 회전 후 바닥 `y=0` 평행이동을 적용하고 `kShockRingDims`를 `{1.0f, 0.45f, 0.8072f}`로 맞춰 `unitCubeFromProp`에서 XZ가 1:1 원형으로 보이게 함.

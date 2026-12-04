@@ -97,6 +97,9 @@ enum class BoxModelKind : std::uint8_t
     DebrisConcrete,
     DebrisMetal,
     FloorTile, // arena floor slab; the renderer tiles the Meshy floor tile over its top face
+    // Temporary VFX meshes (assets/vfx). The render module may load the same files later.
+    ExplosionCore, // fireball; box matrix = its bounds, falls back to a colored cube
+    ShockRing,     // flat ring on the ground; drawn only when the mesh loaded
 };
 
 struct PreviewBoxItem

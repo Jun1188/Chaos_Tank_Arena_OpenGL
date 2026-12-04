@@ -49,7 +49,7 @@ glm::mat4 unitCubeFromCenteredProp(const glm::vec3& dims)
     return glm::scale(glm::mat4{1.0f}, 1.0f / dims);
 }
 
-// Places the bottom-center heavy hover mesh at the bottom of bodyOBB while following turret aim yaw.
+// Places the bottom-center heavy enemy mesh on the ground below bodyOBB while following body tilt and turret aim yaw.
 glm::mat4 heavyHoverWorld(const shared::TankPose& pose)
 {
     glm::mat4 world = pose.turretWorld;
@@ -60,6 +60,9 @@ glm::mat4 heavyHoverWorld(const shared::TankPose& pose)
 
 // Root-node size of assets/props/floor-tile-desert.glb (square tile, bottom-center origin).
 constexpr glm::vec3 kFloorTileDims{1.0f, 0.1578f, 0.9616f};
+// Root-node sizes of assets/vfx meshes (bottom-center origin; shock-ring after laying flat in XZ).
+constexpr glm::vec3 kFireballDims{1.0f, 0.9739f, 0.9484f};
+constexpr glm::vec3 kShockRingDims{1.0f, 0.45f, 0.8072f};
 
 bool isWallKind(shared::BoxModelKind kind)
 {
@@ -169,11 +172,19 @@ bool PreviewRenderer::init()
     // Chevron points +Z in the file; the lane marks point -Z.
     loadProp(laneMarkerModel_, "assets/props/lane-marker-chevron.glb", rotateY180 * unitCubeFromProp({0.833f, 0.153f, 1.0f}));
     loadProp(floorTileModel_, "assets/props/floor-tile-desert.glb", unitCubeFromProp(kFloorTileDims));
+    // Temporary VFX meshes until the render module loads assets/vfx itself.
+    loadProp(explosionCoreModel_, "assets/vfx/explosion-fireball.glb", unitCubeFromProp(kFireballDims));
+    // shock-ring.glb stands upright in XY (1.0 x 0.8072 x 0.45, bottom y=0); lay flat in XZ with bottom y=0 before unit-cube mapping.
+    const glm::mat4 shockRingLayFlat =
+        glm::translate(glm::mat4{1.0f}, glm::vec3{0.0f, 0.5f * kShockRingDims.y, 0.0f}) *
+        glm::rotate(glm::mat4{1.0f}, -glm::half_pi<float>(), glm::vec3{1.0f, 0.0f, 0.0f}) *
+        glm::translate(glm::mat4{1.0f}, glm::vec3{0.0f, -0.5f * kShockRingDims.z, 0.0f});
+    loadProp(shockRingModel_, "assets/vfx/shock-ring.glb", unitCubeFromProp(kShockRingDims) * shockRingLayFlat);
     loadProp(debrisWoodModel_, "assets/props/debris-wood.glb", unitCubeFromCenteredProp({1.0f, 0.191f, 0.35f}));
     loadProp(debrisConcreteModel_, "assets/props/debris-concrete.glb", unitCubeFromCenteredProp({1.0f, 0.706f, 0.824f}));
     loadProp(debrisMetalModel_, "assets/props/debris-metal.glb", unitCubeFromCenteredProp({1.0f, 1.0f, 0.153f}));
-    // Medium hover enemy: barrel points -X; rotate -90 deg around Y to match -Z forward and scale to HoverEnemy footprint.
-    constexpr float kHeavyHoverScale = 3.4f;
+    // Heavy enemy: barrel points -X; rotate -90 deg around Y to match -Z forward and scale to the grounded heavy footprint.
+    constexpr float kHeavyHoverScale = 4.6f;
     const glm::mat4 rotateYNeg90 = glm::rotate(glm::mat4{1.0f}, -glm::half_pi<float>(), glm::vec3{0.0f, 1.0f, 0.0f});
     loadProp(hoverEnemyHeavyModel_, "assets/props/hover-enemy-heavy.glb",
         rotateYNeg90 * glm::scale(glm::mat4{1.0f}, glm::vec3{kHeavyHoverScale}));
@@ -214,6 +225,8 @@ SandTankModel* PreviewRenderer::propModelFor(shared::BoxModelKind kind) const
     case shared::BoxModelKind::Ramp: return ready(rampModel_);
     case shared::BoxModelKind::LaneMarker: return ready(laneMarkerModel_);
     case shared::BoxModelKind::FloorTile: return ready(floorTileModel_);
+    case shared::BoxModelKind::ExplosionCore: return ready(explosionCoreModel_);
+    case shared::BoxModelKind::ShockRing: return ready(shockRingModel_);
     case shared::BoxModelKind::DebrisWood: return ready(debrisWoodModel_);
     case shared::BoxModelKind::DebrisConcrete: return ready(debrisConcreteModel_);
     case shared::BoxModelKind::DebrisMetal: return ready(debrisMetalModel_);
@@ -242,10 +255,8 @@ bool PreviewRenderer::drawPropItem(
             for (int iz = 0; iz < countZ; ++iz)
             {
                 const glm::vec3 offset{-0.5f + (ix + 0.5f) / countX, 0.5f - 0.5f * layer, -0.5f + (iz + 0.5f) / countZ};
-                // Quarter-turn alternate tiles so repeats are less obvious.
                 const glm::mat4 local = glm::translate(glm::mat4{1.0f}, offset)
-                    * glm::scale(glm::mat4{1.0f}, glm::vec3{1.0f / countX, layer, 1.0f / countZ})
-                    * glm::rotate(glm::mat4{1.0f}, glm::half_pi<float>() * static_cast<float>((ix * 3 + iz) % 4), glm::vec3{0.0f, 1.0f, 0.0f});
+                    * glm::scale(glm::mat4{1.0f}, glm::vec3{1.0f / countX, layer, 1.0f / countZ});
                 model->drawStatic(box.worldMatrix * local, glm::vec3{1.0f}, view, projection, alpha);
             }
         return true;
@@ -331,7 +342,8 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
     // Items that must not fall back to the plain box: the ramp footprint (only meaningful as a model)
     // and the deck/support boxes once the ramp model replaces them.
     const auto hiddenWithoutModel = [&](const game::PreviewBoxItem& box) {
-        return (box.modelKind == shared::BoxModelKind::Ramp && !rampModelReady)
+        return (box.modelKind == shared::BoxModelKind::ShockRing && !propModelFor(box.modelKind))
+            || (box.modelKind == shared::BoxModelKind::Ramp && !rampModelReady)
             || (box.modelKind == shared::BoxModelKind::RampPart && rampModelReady);
     };
 
@@ -584,7 +596,9 @@ void PreviewRenderer::drawShadowCasters(const game::PreviewFrame& frame, const g
     const bool rampModelReady = rampModel_ && rampModel_->ready();
     for (const game::PreviewBoxItem& box : frame.boxes)
     {
-        if (!box.wireframe)
+        const bool vfx = box.modelKind == shared::BoxModelKind::ExplosionCore
+            || box.modelKind == shared::BoxModelKind::ShockRing;
+        if (!box.wireframe && !vfx)
             drawPropItem(box, lightView, lightProjection, 1.0f);
     }
 
@@ -607,6 +621,8 @@ void PreviewRenderer::drawShadowCasters(const game::PreviewFrame& frame, const g
         if (propModelFor(box.modelKind) ||
             (box.modelKind == shared::BoxModelKind::ProjectileFallback && projectileGlbReady) ||
             (box.modelKind == shared::BoxModelKind::Ramp && !rampModelReady) ||
+            box.modelKind == shared::BoxModelKind::ShockRing ||
+            box.modelKind == shared::BoxModelKind::ExplosionCore ||
             (box.modelKind == shared::BoxModelKind::RampPart && rampModelReady))
             continue;
         shader_->SetUniform("model", box.worldMatrix);
@@ -634,6 +650,8 @@ void PreviewRenderer::shutdown()
     debrisMetalModel_.reset();
     debrisConcreteModel_.reset();
     debrisWoodModel_.reset();
+    shockRingModel_.reset();
+    explosionCoreModel_.reset();
     floorTileModel_.reset();
     laneMarkerModel_.reset();
     rampModel_.reset();

@@ -67,6 +67,7 @@ struct EnemyEntity
     float strafePhase{0.0f};
     float hitFlashRemaining{0.0f};
     bool hasLastKnownPlayerPos{false};
+    bool heavy{false};
     EnemyAiMode lastMode{EnemyAiMode::Patrol};
     std::string lastNodePath{}; // BT path of the action that produced the last command
 
@@ -186,7 +187,8 @@ private:
         const TankSpec& spec,
         const glm::vec3& groundPos,
         float bodyYawRad,
-        std::vector<glm::vec3> patrolWaypoints);
+        std::vector<glm::vec3> patrolWaypoints,
+        bool heavy = false);
     EnemyEntity* findAliveEnemy(EntityId id);
     const EnemyEntity* findAliveEnemy(EntityId id) const;
     std::vector<TraceCollider> gatherColliders(bool interpolated, float alpha) const;

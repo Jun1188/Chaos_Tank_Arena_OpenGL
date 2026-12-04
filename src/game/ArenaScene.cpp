@@ -31,6 +31,30 @@ TankSpec makeArenaEnemySpec()
     return spec;
 }
 
+TankSpec makeArenaHeavyEnemySpec()
+{
+    constexpr float kScale = 1.35f;
+    TankSpec spec = makeSandTankSpec();
+    spec.bodyHalfExtents *= kScale;
+    spec.bodyLocalOffset *= kScale;
+    spec.bodyLocalOffset.y = spec.bodyHalfExtents.y;
+    spec.turretMount *= kScale;
+    spec.turretHalfExtents *= kScale;
+    spec.turretLocalOffset *= kScale;
+    spec.barrelHinge *= kScale;
+    spec.barrelHalfExtents *= kScale;
+    spec.barrelLocalOffset *= kScale;
+    spec.muzzleOffset *= kScale;
+    spec.roadWheelRadius *= kScale;
+    spec.trackHalfSpacing *= kScale;
+    spec.comicManeuvers = false;
+    spec.moveSpeed = 5.0f;
+    spec.maxHp = 110;
+    spec.projectileDamage = 14;
+    spec.fireCooldownSec = 2.8f;
+    return spec;
+}
+
 std::string_view partName(PartKind part)
 {
     switch (part)
@@ -481,10 +505,12 @@ EntityId ArenaScene::spawnEnemy(
     const TankSpec& spec,
     const glm::vec3& groundPos,
     float bodyYawRad,
-    std::vector<glm::vec3> patrolWaypoints)
+    std::vector<glm::vec3> patrolWaypoints,
+    bool heavy)
 {
     EnemyEntity enemy{};
     enemy.id = nextEntityId_++;
+    enemy.heavy = heavy;
     enemy.tank.reset(enemy.id, groundPos, bodyYawRad, spec);
     enemy.patrolWaypoints = std::move(patrolWaypoints);
     enemy.strafePhase = static_cast<float>(enemies_.size()) * 1.7f;
@@ -545,13 +571,16 @@ void ArenaScene::reset(shared::MatchOutcome initialOutcome)
 
     enemies_.clear();
     const TankSpec enemySpec = makeArenaEnemySpec();
+    const TankSpec heavyEnemySpec = makeArenaHeavyEnemySpec();
     for (const auto& record : map_.enemies)
     {
         std::vector<glm::vec3> patrol;
         for (const auto& waypoint : record.patrol)
             patrol.push_back({waypoint.x, 0.0f, waypoint.z});
         const auto& enemy = record.spawn;
-        spawnEnemy(enemySpec, spawnPosition(enemy.x, enemy.z), glm::radians(enemy.degrees), std::move(patrol));
+        const bool isHeavy = (enemies_.size() % 2 == 1);
+        spawnEnemy(isHeavy ? heavyEnemySpec : enemySpec, spawnPosition(enemy.x, enemy.z),
+            glm::radians(enemy.degrees), std::move(patrol), isHeavy);
     }
 
     // Movable cover has the same footprint here and in the editor.
@@ -1979,10 +2008,9 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
         glm::vec3{1.0f},
         shared::TankModelKind::SandTank);
 
-    for (std::size_t enemyIndex = 0; enemyIndex < enemies_.size(); ++enemyIndex)
+    for (const EnemyEntity& enemy : enemies_)
     {
-        const EnemyEntity& enemy = enemies_[enemyIndex];
-        const shared::TankModelKind enemyModelKind = (enemyIndex % 2 == 1)
+        const shared::TankModelKind enemyModelKind = enemy.heavy
             ? shared::TankModelKind::HoverEnemyHeavy
             : shared::TankModelKind::HoverEnemy;
         const float hpRatio = (enemy.tank.maxHp() > 0)
@@ -2031,12 +2059,20 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
         const float p = std::clamp(burst.elapsed / burst.duration, 0.0f, 1.0f);
         const float radius = 0.7f + p * 3.4f;
         const float coreScale = std::max(0.25f, (1.0f - p) * 2.2f);
-        const glm::vec3 burstColor = glm::mix(glm::vec3{1.0f, 0.92f, 0.30f}, glm::vec3{1.0f, 0.32f, 0.08f}, p);
+        constexpr glm::vec3 burstColor{1.0f, 0.50f, 0.12f};
 
         const glm::mat4 coreDraw =
             glm::translate(glm::mat4{1.0f}, burst.origin + glm::vec3{0.0f, coreScale * 0.4f, 0.0f}) *
+            glm::rotate(glm::mat4{1.0f}, p * 2.4f, glm::vec3{0.0f, 1.0f, 0.0f}) *
             glm::scale(glm::mat4{1.0f}, glm::vec3{coreScale});
-        frame.boxes.push_back({coreDraw, burstColor, false, false, true, burst.origin, coreScale});
+        frame.boxes.push_back({coreDraw, burstColor, false, false, true, burst.origin, coreScale,
+            shared::BoxModelKind::ExplosionCore});
+        // Shock ring mesh grows with the ground circle and flattens as it fades.
+        const glm::mat4 ringDraw =
+            glm::translate(glm::mat4{1.0f}, burst.origin + glm::vec3{0.0f, 0.06f, 0.0f}) *
+            glm::scale(glm::mat4{1.0f}, glm::vec3{radius * 2.0f, 0.35f * (1.0f - p) + 0.05f, radius * 2.0f});
+        frame.boxes.push_back({ringDraw, burstColor, false, false, true, burst.origin, radius,
+            shared::BoxModelKind::ShockRing});
         appendGroundCircle(frame.lines, burst.origin, radius, burstColor, 20);
     }
 
@@ -2496,7 +2532,9 @@ bool ArenaScene::editorSpawn(std::string_view kind, const glm::vec3& pos, Entity
             wp = editorGroundPoint(wp);
         const glm::vec3 toPlayer = player_.position() - ground;
         const float yaw = std::atan2(-toPlayer.x, -toPlayer.z);
-        outId = spawnEnemy(makeArenaEnemySpec(), ground, yaw, std::move(patrol));
+        const bool isHeavy = (enemies_.size() % 2 == 1);
+        outId = spawnEnemy(isHeavy ? makeArenaHeavyEnemySpec() : makeArenaEnemySpec(),
+            ground, yaw, std::move(patrol), isHeavy);
     }
     else if (kind == "drum")
     {
