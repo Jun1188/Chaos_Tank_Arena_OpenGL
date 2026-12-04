@@ -10,6 +10,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <stb/stb_image.h>
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iterator>
@@ -39,8 +40,14 @@ unsigned int compileShader(GLenum type, const std::string& path)
         return 0;
     }
     const std::string text{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
-    // Files retain UTF-8 BOM. GLSL receives source after the encoding marker.
-    const char* source = text.c_str() + (text.starts_with("\xEF\xBB\xBF") ? 3 : 0);
+    // Files retain UTF-8 BOM. Strip any leading BOM markers before handing GLSL to OpenGL.
+    std::size_t bomOffset = 0;
+    while (text.size() - bomOffset >= 3 &&
+           text[bomOffset] == '\xEF' && text[bomOffset + 1] == '\xBB' && text[bomOffset + 2] == '\xBF')
+    {
+        bomOffset += 3;
+    }
+    const char* source = text.c_str() + bomOffset;
     const unsigned int shader = glCreateShader(type);
     glShaderSource(shader, 1, &source, nullptr);
     glCompileShader(shader);
@@ -121,7 +128,6 @@ bool SandTankModel::buildProgram(const std::string& vertexPath, const std::strin
     uniforms_.baseMap = glGetUniformLocation(program_, "u_BaseMap");
     uniforms_.hasBaseMap = glGetUniformLocation(program_, "u_HasBaseMap");
     uniforms_.redOverlayAlpha = glGetUniformLocation(program_, "redOverlayAlpha");
-    uniforms_.recolorMode = glGetUniformLocation(program_, "u_RecolorMode");
 
     const unsigned char whitePixel[4]{255, 255, 255, 255};
     glGenTextures(1, &fallbackWhiteTex_);
@@ -136,6 +142,7 @@ bool SandTankModel::buildProgram(const std::string& vertexPath, const std::strin
 bool SandTankModel::load(const std::string& path, const std::string& vertexPath, const std::string& fragmentPath)
 {
     releaseGpu();
+    rigMode_ = RigMode::SandTank;
     localRootTransform_ = glm::mat4{1.0f};
     Assimp::Importer importer;
     const aiScene* scene = importer.ReadFile(path, aiProcess_Triangulate | aiProcess_GenNormals);
@@ -185,6 +192,36 @@ bool SandTankModel::load(const std::string& path, const std::string& vertexPath,
     return true;
 }
 
+bool SandTankModel::loadHoverEnemy(const std::string& path, const std::string& vertexPath, const std::string& fragmentPath)
+{
+    releaseGpu();
+    rigMode_ = RigMode::HoverEnemy;
+    localRootTransform_ = glm::mat4{1.0f};
+    Assimp::Importer importer;
+    const aiScene* scene = importer.ReadFile(path, aiProcess_Triangulate | aiProcess_GenNormals);
+    if (!scene || !scene->mRootNode || (scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE))
+    {
+        std::println(std::cerr, "[tmpBoxing] HoverEnemy GLB load failed: {} | {}", path, importer.GetErrorString());
+        return false;
+    }
+
+    const aiNode* hoverRoot = scene->mRootNode->FindNode("HoverEnemy");
+    const aiNode* barrel = scene->mRootNode->FindNode("Barrel");
+    if (!hoverRoot || !barrel)
+    {
+        std::println(std::cerr, "[tmpBoxing] HoverEnemy GLB missing HoverEnemy/Barrel; using fallback.");
+        return false;
+    }
+
+    if (!buildProgram(vertexPath, fragmentPath))
+        return false;
+
+    appendNode(*hoverRoot, *scene, -1);
+    worlds_.resize(nodes_.size(), glm::mat4{1.0f});
+    std::println("[tmpBoxing] HoverEnemy GLB ready: {} | {} nodes, {} textures", path, nodes_.size(), ownedTextures_.size());
+    return true;
+}
+
 bool SandTankModel::loadStaticProp(
     const std::string& path,
     const std::string& vertexPath,
@@ -192,6 +229,7 @@ bool SandTankModel::loadStaticProp(
     const glm::mat4& localRootTransform)
 {
     releaseGpu();
+    rigMode_ = RigMode::StaticProp;
     localRootTransform_ = localRootTransform;
     Assimp::Importer importer;
     const aiScene* scene = importer.ReadFile(path, aiProcess_Triangulate | aiProcess_GenNormals);
@@ -287,6 +325,7 @@ void SandTankModel::appendNode(const aiNode& source, const aiScene& scene, int p
 
         aiColor4D color{1.0f, 1.0f, 1.0f, 1.0f};
         unsigned int baseTex = 0;
+        unsigned int grayTex = 0;
         if (sourceMesh.mMaterialIndex < scene.mNumMaterials)
         {
             const aiMaterial& material = *scene.mMaterials[sourceMesh.mMaterialIndex];
@@ -311,16 +350,45 @@ void SandTankModel::appendNode(const aiNode& source, const aiScene& scene, int p
                         4);
                     if (pixels != nullptr && w > 0 && h > 0)
                     {
-                        glGenTextures(1, &baseTex);
-                        glBindTexture(GL_TEXTURE_2D, baseTex);
-                        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-                        glGenerateMipmap(GL_TEXTURE_2D);
-                        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-                        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-                        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-                        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-                        glBindTexture(GL_TEXTURE_2D, 0);
+                        const auto uploadRgba = [](int tw, int th, const unsigned char* data)
+                        {
+                            unsigned int id = 0;
+                            glGenTextures(1, &id);
+                            glBindTexture(GL_TEXTURE_2D, id);
+                            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, tw, th, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+                            glGenerateMipmap(GL_TEXTURE_2D);
+                            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+                            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+                            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+                            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                            glBindTexture(GL_TEXTURE_2D, 0);
+                            return id;
+                        };
+                        baseTex = uploadRgba(w, h, pixels);
                         ownedTextures_.push_back(baseTex);
+
+                        // Luminance copy lets tinted SandTank hulls recolor via tank.fs objectColor * texLinear.
+                        if (rigMode_ == RigMode::SandTank)
+                        {
+                            const std::size_t pixelCount = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
+                            std::vector<unsigned char> grayPixels(pixelCount * 4);
+                            for (std::size_t p = 0; p < pixelCount; ++p)
+                            {
+                                const std::size_t idx = p * 4;
+                                const float lumaF =
+                                    0.299f * static_cast<float>(pixels[idx + 0]) +
+                                    0.587f * static_cast<float>(pixels[idx + 1]) +
+                                    0.114f * static_cast<float>(pixels[idx + 2]);
+                                const auto luma = static_cast<unsigned char>(
+                                    std::clamp(std::lround(lumaF), 0L, 255L));
+                                grayPixels[idx + 0] = luma;
+                                grayPixels[idx + 1] = luma;
+                                grayPixels[idx + 2] = luma;
+                                grayPixels[idx + 3] = pixels[idx + 3];
+                            }
+                            grayTex = uploadRgba(w, h, grayPixels.data());
+                            ownedTextures_.push_back(grayTex);
+                        }
                     }
                     stbi_image_free(pixels);
                 }
@@ -329,7 +397,8 @@ void SandTankModel::appendNode(const aiNode& source, const aiScene& scene, int p
         node.parts.push_back({
             Mesh{vtag, std::move(vertices), std::move(indices), std::vector<Texture>{}},
             glm::vec3{color.r, color.g, color.b},
-            baseTex});
+            baseTex,
+            grayTex});
     }
     nodes_.push_back(std::move(node));
     for (unsigned int i = 0; i < source.mNumChildren; ++i)
@@ -340,8 +409,7 @@ void SandTankModel::beginBatch(
     const glm::mat4& view,
     const glm::mat4& projection,
     float alpha,
-    float redOverlayAlpha,
-    bool recolorByLuminance)
+    float redOverlayAlpha)
 {
     if (!ready())
         return;
@@ -358,13 +426,9 @@ void SandTankModel::beginBatch(
         glUniform1i(uniforms_.baseMap, 0);
     if (uniforms_.redOverlayAlpha >= 0)
         glUniform1f(uniforms_.redOverlayAlpha, redOverlayAlpha);
-    const int recolorMode = recolorByLuminance ? 1 : 0;
-    if (uniforms_.recolorMode >= 0)
-        glUniform1i(uniforms_.recolorMode, recolorMode);
 
     batchAlpha_ = alpha;
     batchRedOverlay_ = redOverlayAlpha;
-    batchRecolorMode_ = recolorMode;
     boundTexture_ = 0;
     lastHasBaseMap_ = -1;
     hasLastColor_ = false;
@@ -389,8 +453,7 @@ void SandTankModel::drawInBatch(
     float alpha,
     TankRenderFilter filter,
     float redOverlayAlpha,
-    float modelScale,
-    bool recolorByLuminance)
+    float modelScale)
 {
     if (!ready())
         return;
@@ -407,39 +470,49 @@ void SandTankModel::drawInBatch(
             glUniform1f(uniforms_.redOverlayAlpha, redOverlayAlpha);
         batchRedOverlay_ = redOverlayAlpha;
     }
-    const int recolorMode = recolorByLuminance ? 1 : 0;
-    if (recolorMode != batchRecolorMode_)
-    {
-        if (uniforms_.recolorMode >= 0)
-            glUniform1i(uniforms_.recolorMode, recolorMode);
-        batchRecolorMode_ = recolorMode;
-    }
 
     const bool scaled = std::abs(modelScale - 1.0f) > 1e-4f;
     const glm::mat4 scaleMat = scaled ? glm::scale(glm::mat4{1.0f}, glm::vec3{modelScale}) : glm::mat4{1.0f};
+    const glm::mat4 flipYawPi = (rigMode_ == RigMode::HoverEnemy)
+        ? glm::rotate(glm::mat4{1.0f}, glm::pi<float>(), glm::vec3{0.0f, 1.0f, 0.0f})
+        : glm::mat4{1.0f};
+    const bool useGrayscale = (rigMode_ == RigMode::SandTank)
+        && (tint.r < 0.98f || tint.g < 0.98f || tint.b < 0.98f);
 
     for (std::size_t i = 0; i < nodes_.size(); ++i)
     {
         Node& node = nodes_[i];
-        glm::mat4 world = node.parent < 0
-            ? (scaled ? (pose.bodyWorld * scaleMat) : pose.bodyWorld)
-            : (worlds_[node.parent] * node.local);
-        switch (node.role)
+        glm::mat4 world{1.0f};
+        if (rigMode_ == RigMode::HoverEnemy)
         {
-        case NodeRole::Turret:
-            world = scaled ? (pose.turretWorld * scaleMat) : pose.turretWorld;
-            break;
-        case NodeRole::Barrel:
-            world = scaled ? (pose.barrelWorld * scaleMat) : pose.barrelWorld;
-            break;
-        case NodeRole::RoadWheelL:
-            world *= glm::rotate(glm::mat4{1.0f}, pose.wheelSpinRad.x, glm::vec3{1.0f, 0.0f, 0.0f});
-            break;
-        case NodeRole::RoadWheelR:
-            world *= glm::rotate(glm::mat4{1.0f}, pose.wheelSpinRad.y, glm::vec3{1.0f, 0.0f, 0.0f});
-            break;
-        default:
-            break;
+            world = (node.parent < 0)
+                ? (scaled ? (pose.turretWorld * flipYawPi * scaleMat) : (pose.turretWorld * flipYawPi))
+                : (worlds_[node.parent] * node.local);
+            if (node.role == NodeRole::Barrel)
+                world = scaled ? (pose.barrelWorld * flipYawPi * scaleMat) : (pose.barrelWorld * flipYawPi);
+        }
+        else
+        {
+            world = node.parent < 0
+                ? (scaled ? (pose.bodyWorld * scaleMat) : pose.bodyWorld)
+                : (worlds_[node.parent] * node.local);
+            switch (node.role)
+            {
+            case NodeRole::Turret:
+                world = scaled ? (pose.turretWorld * scaleMat) : pose.turretWorld;
+                break;
+            case NodeRole::Barrel:
+                world = scaled ? (pose.barrelWorld * scaleMat) : pose.barrelWorld;
+                break;
+            case NodeRole::RoadWheelL:
+                world *= glm::rotate(glm::mat4{1.0f}, pose.wheelSpinRad.x, glm::vec3{1.0f, 0.0f, 0.0f});
+                break;
+            case NodeRole::RoadWheelR:
+                world *= glm::rotate(glm::mat4{1.0f}, pose.wheelSpinRad.y, glm::vec3{1.0f, 0.0f, 0.0f});
+                break;
+            default:
+                break;
+            }
         }
         worlds_[i] = world;
 
@@ -458,23 +531,27 @@ void SandTankModel::drawInBatch(
         glUniformMatrix4fv(uniforms_.model, 1, GL_FALSE, glm::value_ptr(world));
         for (Part& part : node.parts)
         {
-            const glm::vec3 color = recolorByLuminance
-                ? (tint * glm::dot(part.color, glm::vec3{0.299f, 0.587f, 0.114f}))
-                : (part.color * tint);
+            const glm::vec3 baseCol = useGrayscale
+                ? glm::vec3{glm::dot(part.color, glm::vec3{0.299f, 0.587f, 0.114f})}
+                : part.color;
+            const glm::vec3 color = baseCol * tint;
             if (!hasLastColor_ || color != lastColor_)
             {
                 glUniform3fv(uniforms_.objectColor, 1, glm::value_ptr(color));
                 lastColor_ = color;
                 hasLastColor_ = true;
             }
-            const int hasMap = part.baseTexture != 0 ? 1 : 0;
+            const unsigned int chosenMap = (useGrayscale && part.grayTexture != 0)
+                ? part.grayTexture
+                : part.baseTexture;
+            const int hasMap = chosenMap != 0 ? 1 : 0;
             if (hasMap != lastHasBaseMap_)
             {
                 if (uniforms_.hasBaseMap >= 0)
                     glUniform1i(uniforms_.hasBaseMap, hasMap);
                 lastHasBaseMap_ = hasMap;
             }
-            const unsigned int tex = part.baseTexture != 0 ? part.baseTexture : fallbackWhiteTex_;
+            const unsigned int tex = chosenMap != 0 ? chosenMap : fallbackWhiteTex_;
             if (tex != boundTexture_)
             {
                 glBindTexture(GL_TEXTURE_2D, tex);
@@ -496,9 +573,7 @@ void SandTankModel::drawStaticInBatch(const glm::mat4& worldMatrix, const glm::v
         const Part& part = nodes_[singlePartNode_].parts[0];
         const glm::mat4 world = worldMatrix * singlePartLocal_;
         glUniformMatrix4fv(uniforms_.model, 1, GL_FALSE, glm::value_ptr(world));
-        const glm::vec3 color = (batchRecolorMode_ != 0)
-            ? (tint * glm::dot(part.color, glm::vec3{0.299f, 0.587f, 0.114f}))
-            : (part.color * tint);
+        const glm::vec3 color = part.color * tint;
         if (!hasLastColor_ || color != lastColor_)
         {
             glUniform3fv(uniforms_.objectColor, 1, glm::value_ptr(color));
@@ -522,9 +597,7 @@ void SandTankModel::drawStaticInBatch(const glm::mat4& worldMatrix, const glm::v
         glUniformMatrix4fv(uniforms_.model, 1, GL_FALSE, glm::value_ptr(world));
         for (Part& part : node.parts)
         {
-            const glm::vec3 color = (batchRecolorMode_ != 0)
-                ? (tint * glm::dot(part.color, glm::vec3{0.299f, 0.587f, 0.114f}))
-                : (part.color * tint);
+            const glm::vec3 color = part.color * tint;
             if (!hasLastColor_ || color != lastColor_)
             {
                 glUniform3fv(uniforms_.objectColor, 1, glm::value_ptr(color));
@@ -564,22 +637,22 @@ void SandTankModel::endBatch()
 void SandTankModel::draw(const game::TankPose& pose, const glm::vec3& tint,
     const glm::mat4& view, const glm::mat4& projection,
     float alpha, TankRenderFilter filter, float redOverlayAlpha,
-    float modelScale, bool recolorByLuminance)
+    float modelScale)
 {
     if (!ready())
         return;
-    beginBatch(view, projection, alpha, redOverlayAlpha, recolorByLuminance);
-    drawInBatch(pose, tint, alpha, filter, redOverlayAlpha, modelScale, recolorByLuminance);
+    beginBatch(view, projection, alpha, redOverlayAlpha);
+    drawInBatch(pose, tint, alpha, filter, redOverlayAlpha, modelScale);
     endBatch();
 }
 
 void SandTankModel::drawStatic(const glm::mat4& worldMatrix, const glm::vec3& tint,
     const glm::mat4& view, const glm::mat4& projection,
-    float alpha, float redOverlayAlpha, bool recolorByLuminance)
+    float alpha, float redOverlayAlpha)
 {
     if (!ready())
         return;
-    beginBatch(view, projection, alpha, redOverlayAlpha, recolorByLuminance);
+    beginBatch(view, projection, alpha, redOverlayAlpha);
     drawStaticInBatch(worldMatrix, tint);
     endBatch();
 }

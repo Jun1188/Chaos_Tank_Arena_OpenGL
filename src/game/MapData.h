@@ -15,6 +15,7 @@ struct MapData
     {
         arena_map::Spawn spawn{};
         std::vector<arena_map::Point> patrol;
+        std::string type{};
     };
 
     float width{96.0f};

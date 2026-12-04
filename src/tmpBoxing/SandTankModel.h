@@ -29,6 +29,7 @@ public:
     SandTankModel(const SandTankModel&) = delete;
     SandTankModel& operator=(const SandTankModel&) = delete;
     bool load(const std::string& path, const std::string& vertexPath, const std::string& fragmentPath);
+    bool loadHoverEnemy(const std::string& path, const std::string& vertexPath, const std::string& fragmentPath);
     bool loadStaticProp(
         const std::string& path,
         const std::string& vertexPath,
@@ -39,27 +40,31 @@ public:
         const glm::mat4& view,
         const glm::mat4& projection,
         float alpha = 1.0f,
-        float redOverlayAlpha = 0.0f,
-        bool recolorByLuminance = false);
+        float redOverlayAlpha = 0.0f);
     void drawInBatch(
         const game::TankPose& pose,
         const glm::vec3& tint,
         float alpha = 1.0f,
         TankRenderFilter filter = TankRenderFilter::All,
         float redOverlayAlpha = 0.0f,
-        float modelScale = 1.0f,
-        bool recolorByLuminance = false);
+        float modelScale = 1.0f);
     void drawStaticInBatch(const glm::mat4& worldMatrix, const glm::vec3& tint);
     void endBatch();
     void draw(const game::TankPose& pose, const glm::vec3& tint,
         const glm::mat4& view, const glm::mat4& projection,
         float alpha = 1.0f, TankRenderFilter filter = TankRenderFilter::All, float redOverlayAlpha = 0.0f,
-        float modelScale = 1.0f, bool recolorByLuminance = false);
+        float modelScale = 1.0f);
     void drawStatic(const glm::mat4& worldMatrix, const glm::vec3& tint,
         const glm::mat4& view, const glm::mat4& projection,
-        float alpha = 1.0f, float redOverlayAlpha = 0.0f, bool recolorByLuminance = false);
+        float alpha = 1.0f, float redOverlayAlpha = 0.0f);
 
 private:
+    enum class RigMode : std::uint8_t
+    {
+        SandTank = 0,
+        HoverEnemy,
+        StaticProp,
+    };
     enum class NodeRole : std::uint8_t
     {
         Other = 0,
@@ -79,7 +84,6 @@ private:
         int baseMap{-1};
         int hasBaseMap{-1};
         int redOverlayAlpha{-1};
-        int recolorMode{-1};
     };
 
     struct Part
@@ -87,6 +91,7 @@ private:
         Mesh mesh;
         glm::vec3 color{1.0f};
         unsigned int baseTexture{0};
+        unsigned int grayTexture{0};
     };
 
     struct Node
@@ -102,6 +107,7 @@ private:
     bool buildProgram(const std::string& vertexPath, const std::string& fragmentPath);
     void releaseGpu();
     void appendNode(const aiNode& node, const aiScene& scene, int parent);
+    RigMode rigMode_{RigMode::SandTank};
     glm::mat4 localRootTransform_{1.0f};
     unsigned int program_{0};
     UniformLocations uniforms_{};
@@ -114,7 +120,6 @@ private:
     glm::mat4 singlePartLocal_{1.0f};
     float batchAlpha_{1.0f};
     float batchRedOverlay_{0.0f};
-    int batchRecolorMode_{0};
     unsigned int boundTexture_{0};
     int lastHasBaseMap_{-1};
     glm::vec3 lastColor_{0.0f};

@@ -69,3 +69,12 @@
   - 메인·그림자 패스에 프러스텀 컬링(6평면 구 교차, 벽은 세그먼트 단위 컬링 포함)을 추가하고, 같은 `SandTankModel*` 프롭을 정렬·배치(`beginBatch`/`drawStaticInBatch`/`endBatch`, 단일 파트 프롭은 VAO/텍스처 1회 바인딩)해 `glUseProgram`·`ShadowMap::ApplyUniforms()`·상태 재설정을 최소화했다. 대시 잔상·탱크 루프도 배치 처리했다.
   - 그림자 패스에서 바닥(`FloorTile`), 차선(`LaneMarker`), 파편(`Debris*`), VFX(`ExplosionCore`/`ShockRing`), 발사체(`shells`/`ProjectileFallback`)를 제외했다.
   - `ArenaScene::buildFrame` 프레임 벡터 사전 `reserve` 및 `displayedColliders_`·`PreviewRenderer` 큐 벡터 재사용으로 프레임당 힙 재할당을 줄였다.
+
+## 10. 공용 파일 원복, 적 상속 분리, 바닥 셰이더 수정, 카메라 비충돌 (2026-12-04)
+
+- 공용 파일 원복: `src/shared/RenderBridge.h`(namespace shared)와 `assets/tanks/tank.fs`(재성 그림자·동적광 블록 포함)를 c8501f5 상태로 되돌렸다. 적 리컬러는 tmpBoxing 안에서 휘도 그레이스케일 사본 텍스처 × tint로, 중형 배율은 pose.bodyOBB 크기로 계산한다.
+- 적 상속 분리: `src/game/Enemy.h/.cpp`의 추상 `Enemy`와 `RedTankEnemy`·`HeavyTankEnemy`·`HoverEnemy`. `ArenaScene`은 `std::unique_ptr<Enemy>`로 보관하고 `enemyView()`로 순회한다. 맵 `enemies[].type`(red/heavy/hover)으로 종류를 정하며 빌드 시 생성 헤더에도 들어간다. 호버 적은 `hover-enemy-v4.glb`로 다시 그린다.
+- 바닥 미표시 원인: `assets/tmpBoxing/floor.vs` 앞에 UTF-8 BOM이 두 번 들어가 정점 셰이더 컴파일이 실패했고, 바닥이 단색 폴백 박스로 그려졌다. BOM을 하나로 고치고 셰이더 로더가 연속 BOM을 모두 건너뛰게 했다. 첫 프레임에 `[tmpBoxing] Floor diag` 로그를 남긴다.
+- 모션 블러: 게임 시간이 느려지면(`timeScale() < 0.995`) `PreviewFrame::motionBlurWeight`가 0으로 빠르게 줄어 대시 잔상이 꺼진다.
+- 카메라: `fitCamera`·`boundFollowEye`의 충돌 밀어내기를 없애 카메라를 물리 대상에서 뺐다(맵 범위·지면 높이만 유지). 카메라→플레이어 선분(반경 1.2 m 캡슐)에 걸린 벽·소품은 메인 패스에서 그리지 않고 그림자는 유지한다.
+

@@ -84,7 +84,7 @@ const MapData& builtInMap()
         m.laneMarks.assign(arena_map::laneMarks.begin(), arena_map::laneMarks.end());
         for (const auto& e : arena_map::enemies)
         {
-            MapData::EnemyDef def{e.spawn, {}};
+            MapData::EnemyDef def{e.spawn, {}, e.type ? e.type : ""};
             for (std::size_t i = 0; i < e.patrolCount; ++i)
                 def.patrol.push_back(arena_map::patrol[e.patrolStart + i]);
             m.enemies.push_back(std::move(def));
@@ -171,6 +171,20 @@ bool parseMap(const json::Value& doc, MapData& out, std::string& error)
         MapData::EnemyDef def{};
         if (!r.spawn(e, std::format("enemies[{}]", i), def.spawn))
             return false;
+        if (const json::Value* typeVal = e.find("type"))
+        {
+            if (!typeVal->isString())
+            {
+                error = std::format("enemies[{}].type must be a string", i);
+                return false;
+            }
+            if (!typeVal->s.empty() && typeVal->s != "red" && typeVal->s != "heavy" && typeVal->s != "hover")
+            {
+                error = std::format("enemies[{}].type must be 'red', 'heavy', or 'hover'", i);
+                return false;
+            }
+            def.type = typeVal->s;
+        }
         if (const json::Value* patrol = e.find("patrol"); patrol && patrol->isArray())
             for (std::size_t k = 0; k < patrol->arr.size(); ++k)
             {

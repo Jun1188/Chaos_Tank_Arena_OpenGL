@@ -5,7 +5,6 @@ uniform float objectAlpha;
 uniform float redOverlayAlpha;
 uniform sampler2D u_BaseMap;
 uniform int u_HasBaseMap;
-uniform int u_RecolorMode; // 0: multiply tint, 1: luminance * objectColor (sRGB)
 in vec3 WorldNormal;
 in vec2 TexCoord;
 out vec4 FragColor;
@@ -83,27 +82,15 @@ vec3 AccumulateDynamicLights(vec3 worldPos, vec3 normal, vec3 albedo)
 
 void main()
 {
-    vec3 normal = normalize(WorldNormal);
-    vec3 albedo;
-    if (u_RecolorMode != 0)
-    {
-        float luma = (u_HasBaseMap != 0)
-            ? dot(texture(u_BaseMap, TexCoord).rgb, vec3(0.299, 0.587, 0.114))
-            : 1.0;
-        albedo = pow(max(objectColor * luma, vec3(0.0)), vec3(2.2));
-    }
-    else
-    {
-        vec3 texLinear = (u_HasBaseMap != 0)
-            ? pow(max(texture(u_BaseMap, TexCoord).rgb, vec3(0.0)), vec3(2.2))
-            : vec3(1.0);
-        albedo = objectColor * texLinear;
-    }
+    vec3 texLinear = (u_HasBaseMap != 0)
+        ? pow(max(texture(u_BaseMap, TexCoord).rgb, vec3(0.0)), vec3(2.2))
+        : vec3(1.0);
+    vec3 albedo = objectColor * texLinear;
     vec3 lightDirection = normalize(vec3(-0.5, 1.0, 0.7));
-    float diffuse = max(dot(normal, lightDirection), 0.0);
+    float diffuse = max(dot(normalize(WorldNormal), lightDirection), 0.0);
     diffuse *= 1.0 - ComputeShadow(LightSpacePos, WorldNormal); // [render:shadow]
     vec3 linearColor = albedo * (0.42 + 0.58 * diffuse);
-    linearColor += AccumulateDynamicLights(WorldPos, normal, albedo); // [render:dynamiclight]
+    linearColor += AccumulateDynamicLights(WorldPos, normalize(WorldNormal), albedo); // [render:dynamiclight]
     vec3 shaded = pow(max(linearColor, vec3(0.0)), vec3(1.0 / 2.2));
     shaded = mix(shaded, vec3(1.0, 0.12, 0.10), clamp(redOverlayAlpha, 0.0, 1.0));
     FragColor = vec4(shaded, objectAlpha);

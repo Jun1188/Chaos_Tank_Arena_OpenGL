@@ -61,6 +61,52 @@ bool isWallKind(shared::BoxModelKind kind)
     return kind == shared::BoxModelKind::WallFort || kind == shared::BoxModelKind::WallCover;
 }
 
+// Default TankSpec bodyHalfExtents.x (src/game/TankEntity.h).
+constexpr float kSandTankBaseHalfWidth = 1.10f;
+
+float sandTankScaleFor(const game::PreviewTankItem& tank)
+{
+    if (tank.modelKind != shared::TankModelKind::SandTank)
+        return 1.0f;
+    const float raw = tank.pose.bodyOBB.halfExtents.x / kSandTankBaseHalfWidth;
+    return (std::abs(raw - 1.0f) < 0.02f) ? 1.0f : raw;
+}
+
+bool boxMatrixToOBB(const glm::mat4& worldMatrix, shared::OBB& out)
+{
+    out.center = glm::vec3{worldMatrix[3]};
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        const glm::vec3 edge{worldMatrix[axis]};
+        const float length = glm::length(edge);
+        if (length < 1e-5f)
+            return false;
+        out.axes[axis] = edge / length;
+        out.halfExtents[axis] = length * 0.5f;
+    }
+    return true;
+}
+
+bool isCameraFocusCullExempt(const game::PreviewBoxItem& box)
+{
+    if (box.wireframe || box.tankFallback)
+        return true;
+    switch (box.modelKind)
+    {
+    case shared::BoxModelKind::FloorTile:
+    case shared::BoxModelKind::ExplosionCore:
+    case shared::BoxModelKind::ShockRing:
+    case shared::BoxModelKind::DebrisWood:
+    case shared::BoxModelKind::DebrisConcrete:
+    case shared::BoxModelKind::DebrisMetal:
+    case shared::BoxModelKind::ProjectileFallback:
+    case shared::BoxModelKind::LaneMarker:
+        return true;
+    default:
+        return false;
+    }
+}
+
 // Exclude floor, VFX, decals, tiny debris and shells from the directional shadow depth pass.
 bool isShadowSkipped(shared::BoxModelKind kind)
 {
@@ -89,8 +135,14 @@ unsigned int compileFloorShaderStage(GLenum type, const std::string& path)
         return 0;
     }
     const std::string text{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
-    // Strip UTF-8 BOM before handing GLSL source to OpenGL.
-    const char* source = text.c_str() + (text.starts_with("\xEF\xBB\xBF") ? 3 : 0);
+    // Strip any leading UTF-8 BOM markers before handing GLSL source to OpenGL.
+    std::size_t bomOffset = 0;
+    while (text.size() - bomOffset >= 3 &&
+           text[bomOffset] == '\xEF' && text[bomOffset + 1] == '\xBB' && text[bomOffset + 2] == '\xBF')
+    {
+        bomOffset += 3;
+    }
+    const char* source = text.c_str() + bomOffset;
     const unsigned int shader = glCreateShader(type);
     glShaderSource(shader, 1, &source, nullptr);
     glCompileShader(shader);
@@ -107,8 +159,9 @@ unsigned int compileFloorShaderStage(GLenum type, const std::string& path)
     return shader;
 }
 
-unsigned int loadFloorTexture(const std::string& path, bool singleChannel)
+unsigned int loadFloorTexture(const std::string& path, bool singleChannel, glm::ivec2& outSize)
 {
+    outSize = glm::ivec2{0};
     stbi_set_flip_vertically_on_load(0);
     int w = 0, h = 0, ch = 0;
     unsigned char* pixels = stbi_load(path.c_str(), &w, &h, &ch, singleChannel ? 1 : 4);
@@ -121,6 +174,7 @@ unsigned int loadFloorTexture(const std::string& path, bool singleChannel)
     }
 
     unsigned int tex = 0;
+    glActiveTexture(GL_TEXTURE0);
     glGenTextures(1, &tex);
     glBindTexture(GL_TEXTURE_2D, tex);
     if (singleChannel)
@@ -148,6 +202,7 @@ unsigned int loadFloorTexture(const std::string& path, bool singleChannel)
 #endif
     glBindTexture(GL_TEXTURE_2D, 0);
     stbi_image_free(pixels);
+    outSize = glm::ivec2{w, h};
     return tex;
 }
 } // namespace
@@ -185,15 +240,40 @@ bool PreviewRenderer::Frustum::intersectsSphere(const glm::vec3& center, float r
     return true;
 }
 
+bool PreviewRenderer::CameraFocusCull::blocksMatrix(const glm::mat4& worldMatrix) const
+{
+    if (!active)
+        return false;
+    shared::OBB bounds{};
+    if (!boxMatrixToOBB(worldMatrix, bounds))
+        return false;
+    bounds.halfExtents += glm::vec3{radius};
+    float fraction{};
+    glm::vec3 normal{};
+    return game::Physics::intersectSegmentOBB(camPos, focusPos, bounds, fraction, normal);
+}
+
+bool PreviewRenderer::CameraFocusCull::blocksBox(const game::PreviewBoxItem& box) const
+{
+    if (!active || isCameraFocusCullExempt(box))
+        return false;
+    return blocksMatrix(box.worldMatrix);
+}
+
 PreviewRenderer::PreviewRenderer() = default;
 PreviewRenderer::~PreviewRenderer() = default;
 
 void PreviewRenderer::initFloorResources()
 {
-    const std::string vsPath = resolveRepoPathString("assets/tmpBoxing/floor.vs");
-    const std::string fsPath = resolveRepoPathString("assets/tmpBoxing/floor.fs");
-    const unsigned int vs = compileFloorShaderStage(GL_VERTEX_SHADER, vsPath);
-    const unsigned int fs = compileFloorShaderStage(GL_FRAGMENT_SHADER, fsPath);
+    floorVsPath_ = resolveRepoPathString("assets/tmpBoxing/floor.vs");
+    floorFsPath_ = resolveRepoPathString("assets/tmpBoxing/floor.fs");
+    floorShaderLinked_ = false;
+    floorAlbedoSize_ = glm::ivec2{0};
+    floorHeightSize_ = glm::ivec2{0};
+    floorDiagLogged_ = false;
+
+    const unsigned int vs = compileFloorShaderStage(GL_VERTEX_SHADER, floorVsPath_);
+    const unsigned int fs = compileFloorShaderStage(GL_FRAGMENT_SHADER, floorFsPath_);
     if (vs != 0 && fs != 0)
     {
         floorProgram_ = glCreateProgram();
@@ -210,6 +290,10 @@ void PreviewRenderer::initFloorResources()
             glDeleteProgram(floorProgram_);
             floorProgram_ = 0;
         }
+        else
+        {
+            floorShaderLinked_ = true;
+        }
     }
     if (vs != 0)
         glDeleteShader(vs);
@@ -225,8 +309,8 @@ void PreviewRenderer::initFloorResources()
     floorUniforms_.albedoMap = glGetUniformLocation(floorProgram_, "u_AlbedoMap");
     floorUniforms_.heightMap = glGetUniformLocation(floorProgram_, "u_HeightMap");
 
-    floorAlbedoTex_ = loadFloorTexture(resolveRepoPathString("assets/textures/floor-sand-albedo.jpg"), false);
-    floorHeightTex_ = loadFloorTexture(resolveRepoPathString("assets/textures/floor-sand-height.jpg"), true);
+    floorAlbedoTex_ = loadFloorTexture(resolveRepoPathString("assets/textures/floor-sand-albedo.jpg"), false, floorAlbedoSize_);
+    floorHeightTex_ = loadFloorTexture(resolveRepoPathString("assets/textures/floor-sand-height.jpg"), true, floorHeightSize_);
 
     // Top face of the unit cube (y = +0.5), CCW winding looking down from +Y.
     constexpr float kFloorQuadVerts[18] = {
@@ -245,6 +329,7 @@ void PreviewRenderer::initFloorResources()
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(float) * 3, nullptr);
     glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
 
     if (floorReady())
         std::println("[tmpBoxing] Dedicated sand floor ready (POM plane)");
@@ -324,32 +409,56 @@ bool PreviewRenderer::init()
     if (std::filesystem::exists(shadowBoxVs) && std::filesystem::exists(shadowBoxFs))
         shadowBoxShader_ = std::make_unique<Shader>(shadowBoxVs, shadowBoxFs);
 
-    const auto cacheBasicUniforms = [](Shader& shader, const char* colorName)
+    const auto cacheBasicUniforms = [](Shader& shader, const char* colorName, bool* outLinked = nullptr)
     {
         shader.Bind();
         GLint prog = 0;
         glGetIntegerv(GL_CURRENT_PROGRAM, &prog);
         BasicShaderUniforms u{};
+        bool linkedOk = false;
         if (prog != 0)
         {
             const auto id = static_cast<GLuint>(prog);
-            u.view = glGetUniformLocation(id, "view");
-            u.projection = glGetUniformLocation(id, "projection");
-            u.model = glGetUniformLocation(id, "model");
-            u.color = glGetUniformLocation(id, colorName);
+            GLint linked = 0;
+            glGetProgramiv(id, GL_LINK_STATUS, &linked);
+            linkedOk = (linked == GL_TRUE);
+            if (linkedOk)
+            {
+                u.view = glGetUniformLocation(id, "view");
+                u.projection = glGetUniformLocation(id, "projection");
+                u.model = glGetUniformLocation(id, "model");
+                u.color = glGetUniformLocation(id, colorName);
+            }
         }
+        if (outLinked)
+            *outLinked = linkedOk;
         return u;
     };
     basicUniforms_ = cacheBasicUniforms(*shader_, "objectColor");
     transparentUniforms_ = cacheBasicUniforms(*transparentShader_, "a_Color");
     if (shadowBoxShader_)
-        shadowBoxUniforms_ = cacheBasicUniforms(*shadowBoxShader_, "objectColor");
+    {
+        bool shadowBoxLinked = false;
+        shadowBoxUniforms_ = cacheBasicUniforms(*shadowBoxShader_, "objectColor", &shadowBoxLinked);
+        if (!shadowBoxLinked)
+        {
+            std::println(std::cerr, "[tmpBoxing] shadowReceiverBox shader failed to link; falling back to basic box shader.");
+            shadowBoxShader_.reset();
+            shadowBoxUniforms_ = {};
+        }
+    }
 
     const std::string tankVsPath = resolveRepoPathString("assets/tanks/tank.vs");
     const std::string tankFsPath = resolveRepoPathString("assets/tanks/tank.fs");
 
     tankModel_ = std::make_unique<SandTankModel>();
     tankModel_->load(resolveRepoPathString("assets/tanks/sand-tank.glb"), tankVsPath, tankFsPath);
+
+    hoverEnemyModel_ = std::make_unique<SandTankModel>();
+    hoverEnemyModel_->loadHoverEnemy(
+        resolveRepoPathString("assets/enemies/hover-enemy-v4.glb"),
+        tankVsPath,
+        tankFsPath);
 
     const glm::mat4 barrelUnitNormalize =
         glm::scale(glm::mat4{1.0f}, glm::vec3{1.0f / 0.706f, 1.0f / 0.96f, 1.0f / 0.706f}) *
@@ -457,7 +566,10 @@ SandTankModel* PreviewRenderer::propModelFor(shared::BoxModelKind kind) const
 }
 
 void PreviewRenderer::drawPropItemInBatch(
-    SandTankModel& model, const game::PreviewBoxItem& box, const Frustum& frustum) const
+    SandTankModel& model,
+    const game::PreviewBoxItem& box,
+    const Frustum& frustum,
+    const CameraFocusCull& focusCull) const
 {
     if (!isWallKind(box.modelKind))
     {
@@ -465,7 +577,7 @@ void PreviewRenderer::drawPropItemInBatch(
         return;
     }
 
-    // Tile wall modules along the long horizontal axis with per-segment frustum culling.
+    // Tile wall modules along the long horizontal axis with per-segment frustum and camera-focus culling.
     const glm::vec3 axisX{box.worldMatrix[0]};
     const glm::vec3 axisY{box.worldMatrix[1]};
     const glm::vec3 axisZ{box.worldMatrix[2]};
@@ -497,7 +609,10 @@ void PreviewRenderer::drawPropItemInBatch(
         const glm::mat4 local = glm::translate(
             glm::mat4{1.0f},
             alongZ ? glm::vec3{0.0f, 0.0f, offset} : glm::vec3{offset, 0.0f, 0.0f}) * segScaleTurn;
-        model.drawStaticInBatch(box.worldMatrix * local, glm::vec3{1.0f});
+        const glm::mat4 segWorld = box.worldMatrix * local;
+        if (focusCull.active && focusCull.blocksMatrix(segWorld))
+            continue;
+        model.drawStaticInBatch(segWorld, glm::vec3{1.0f});
     }
 }
 
@@ -534,9 +649,20 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
     const bool ghostPassActive = transparentShader_ && frame.hasZoomSubject && frame.zoomAlphaFade > 0.01f;
     const float ghostAlpha = glm::mix(1.0f, 0.14f, glm::clamp(frame.zoomAlphaFade, 0.0f, 1.0f));
     const bool tankGlbReady = (tankModel_ && tankModel_->ready());
+    const bool hoverGlbReady = (hoverEnemyModel_ && hoverEnemyModel_->ready());
     const bool projectileGlbReady = (projectileModel_ && projectileModel_->ready());
     const bool hasDedicatedFloor = floorReady();
     auto& meshes = cubeModel_->Meshes();
+
+    const auto resolveRigModel = [&](shared::TankModelKind kind) -> SandTankModel*
+    {
+        if ((kind == shared::TankModelKind::HoverEnemy || kind == shared::TankModelKind::HoverEnemyHeavy)
+            && hoverGlbReady)
+            return hoverEnemyModel_.get();
+        if (tankGlbReady)
+            return tankModel_.get();
+        return nullptr;
+    };
 
     const bool rampModelReady = rampModel_ && rampModel_->ready();
     // Items that must not fall back to the plain box: the ramp footprint (only meaningful as a model)
@@ -548,6 +674,11 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
     };
 
     const glm::vec3 camPos{glm::inverse(view)[3]};
+    const CameraFocusCull focusCull{
+        frame.hasCameraFocus,
+        camPos,
+        frame.cameraFocusPos,
+        std::max(frame.cameraFocusRadius, 0.0f)};
     const auto occludesTarget = [&](const shared::OBB& box)
     {
         if (!ghostPassActive)
@@ -562,65 +693,93 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
         if (box.wireframe || box.keepOpaqueInZoom || !ghostPassActive)
             return false;
         shared::OBB bounds{};
-        bounds.center = glm::vec3{box.worldMatrix[3]};
-        for (int axis = 0; axis < 3; ++axis)
-        {
-            const glm::vec3 edge{box.worldMatrix[axis]};
-            const float length = glm::length(edge);
-            if (length < 1e-5f)
-                return false;
-            bounds.axes[axis] = edge / length;
-            bounds.halfExtents[axis] = length * 0.5f;
-        }
+        if (!boxMatrixToOBB(box.worldMatrix, bounds))
+            return false;
         return occludesTarget(bounds);
     };
     const auto hullOccludes = [&](const game::PreviewTankItem& tank) {
         return !tank.isZoomTarget && occludesTarget(tank.pose.bodyOBB);
     };
     const auto isReplacedByModel = [&](const game::PreviewBoxItem& box) {
-        return (box.tankFallback && tankGlbReady)
+        return (box.tankFallback && resolveRigModel(box.fallbackTankKind) != nullptr)
             || (box.modelKind == shared::BoxModelKind::ProjectileFallback && projectileGlbReady)
             || hiddenWithoutModel(box);
     };
 
     // Pass 1: Opaque geometry (floor plane, tanks, batched props, projectiles, fallback boxes).
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
     glDisable(GL_BLEND);
     glDepthMask(GL_TRUE);
 
-    if (hasDedicatedFloor)
+    int floorTileBoxes = 0;
+    int floorPlanesDrawn = 0;
+    for (const game::PreviewBoxItem& box : frame.boxes)
     {
-        for (const game::PreviewBoxItem& box : frame.boxes)
+        if (!box.wireframe && box.modelKind == shared::BoxModelKind::FloorTile)
         {
-            if (!box.wireframe && box.modelKind == shared::BoxModelKind::FloorTile)
+            ++floorTileBoxes;
+            if (hasDedicatedFloor)
+            {
                 drawFloorPlane(box, view, projection, camPos);
+                ++floorPlanesDrawn;
+            }
         }
     }
-
-    if (tankGlbReady && !frame.tanks.empty())
+    if (!floorDiagLogged_)
     {
-        bool tankBatchOpen = false;
-        for (const game::PreviewTankItem& tank : frame.tanks)
+        floorDiagLogged_ = true;
+        std::println(
+            "[tmpBoxing] Floor diag | vs={} fs={} linked={} prog={} | albedo={} ({}x{}) height={} ({}x{}) | ready={} floorTiles={} drawn={} | shadowEnabled={}",
+            floorVsPath_,
+            floorFsPath_,
+            floorShaderLinked_,
+            floorProgram_,
+            floorAlbedoTex_,
+            floorAlbedoSize_.x,
+            floorAlbedoSize_.y,
+            floorHeightTex_,
+            floorHeightSize_.x,
+            floorHeightSize_.y,
+            hasDedicatedFloor,
+            floorTileBoxes,
+            floorPlanesDrawn,
+            render::MainLightShadow().Enabled());
+    }
+
+    if (!frame.tanks.empty())
+    {
+        SandTankModel* const tankRigs[2]{tankModel_.get(), hoverEnemyModel_.get()};
+        for (SandTankModel* rig : tankRigs)
         {
-            const float cullRadius = tank.boundingRadius * std::max(tank.modelScale, 1.0f) * 1.35f;
-            if (cullRadius > 0.0f && !frustum.intersectsSphere(tank.worldCenter, cullRadius))
+            if (!rig || !rig->ready())
                 continue;
-            if (!tankBatchOpen)
+            bool batchOpen = false;
+            for (const game::PreviewTankItem& tank : frame.tanks)
             {
-                tankModel_->beginBatch(view, projection, 1.0f);
-                tankBatchOpen = true;
+                if (resolveRigModel(tank.modelKind) != rig)
+                    continue;
+                const float modelScale = sandTankScaleFor(tank);
+                const float cullRadius = tank.boundingRadius * std::max(modelScale, 1.0f) * 1.35f;
+                if (cullRadius > 0.0f && !frustum.intersectsSphere(tank.worldCenter, cullRadius))
+                    continue;
+                if (!batchOpen)
+                {
+                    rig->beginBatch(view, projection, 1.0f);
+                    batchOpen = true;
+                }
+                const auto filter = hullOccludes(tank) ? TankRenderFilter::UpperOnly : TankRenderFilter::All;
+                rig->drawInBatch(
+                    tank.pose,
+                    tank.tint,
+                    1.0f,
+                    filter,
+                    tank.redOverlayAlpha,
+                    modelScale);
             }
-            const auto filter = hullOccludes(tank) ? TankRenderFilter::UpperOnly : TankRenderFilter::All;
-            tankModel_->drawInBatch(
-                tank.pose,
-                tank.tint,
-                1.0f,
-                filter,
-                tank.redOverlayAlpha,
-                tank.modelScale,
-                tank.recolorByLuminance);
+            if (batchOpen)
+                rig->endBatch();
         }
-        if (tankBatchOpen)
-            tankModel_->endBatch();
     }
 
     propQueue_.clear();
@@ -632,6 +791,8 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
         if (!model)
             continue;
         if (box.boundingRadius > 0.0f && !frustum.intersectsSphere(box.worldCenter, box.boundingRadius))
+            continue;
+        if (!isWallKind(box.modelKind) && focusCull.blocksBox(box))
             continue;
         if (boxOccludes(box))
             continue;
@@ -645,7 +806,7 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
         model->beginBatch(view, projection, 1.0f);
         while (i < propQueue_.size() && propQueue_[i].model == model)
         {
-            drawPropItemInBatch(*model, *propQueue_[i].box, frustum);
+            drawPropItemInBatch(*model, *propQueue_[i].box, frustum, focusCull);
             ++i;
         }
         model->endBatch();
@@ -691,6 +852,8 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
             && box.boundingRadius > 0.0f
             && !frustum.intersectsSphere(box.worldCenter, box.boundingRadius))
             continue;
+        if (focusCull.blocksBox(box))
+            continue;
         if (boxOccludes(box))
             continue;
 
@@ -727,7 +890,8 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
     }
 
     // Blend into the existing Bloom HDR scene. Depth rejects hidden samples and the HUD comes later.
-    if (tankGlbReady && playerMotion_.size() > 1 && controlBlend_ > 0.02f
+    const float blurWeight = std::clamp(frame.motionBlurWeight, 0.0f, 1.0f);
+    if (tankGlbReady && playerMotion_.size() > 1 && controlBlend_ > 0.02f && blurWeight >= 0.01f
         && frame.matchOutcome == shared::MatchOutcome::Playing)
     {
         const auto& now = playerMotion_.back().pose;
@@ -749,7 +913,7 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
             const float shift = glm::distance(glm::vec3{past->pose.bodyWorld[3]}, glm::vec3{now.bodyWorld[3]});
             const float turn = 1.0f - glm::dot(glm::vec3{past->pose.bodyWorld[2]}, glm::vec3{now.bodyWorld[2]});
             const float roll = 1.0f - glm::dot(glm::vec3{past->pose.bodyWorld[1]}, glm::vec3{now.bodyWorld[1]});
-            const float strength = controlBlend_
+            const float strength = controlBlend_ * blurWeight
                 * std::clamp((shift - 0.13f) * 0.68f + (turn + roll) * 2.6f, 0.0f, 1.0f);
             const float baseAlpha = glm::mix(0.22f - age * 1.55f, 0.42f - age * 1.6f, dash);
             if (strength > 0.03f && baseAlpha > 0.0f)
@@ -759,7 +923,7 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
                     glEnable(GL_BLEND);
                     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
                     glDepthMask(GL_FALSE);
-                    tankModel_->beginBatch(view, projection, baseAlpha * strength, lock * 0.34f, false);
+                    tankModel_->beginBatch(view, projection, baseAlpha * strength, lock * 0.34f);
                     echoBatchOpen = true;
                 }
                 tankModel_->drawInBatch(
@@ -784,11 +948,14 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
         const auto depth = [&](const glm::vec3& position) { return -(view * glm::vec4{position, 1.0f}).z; };
         ghosts_.clear();
         for (const game::PreviewTankItem& tank : frame.tanks)
-            if (tankGlbReady && hullOccludes(tank))
+            if (resolveRigModel(tank.modelKind) && hullOccludes(tank))
                 ghosts_.push_back({depth(tank.pose.bodyOBB.center), &tank, nullptr});
         for (const game::PreviewBoxItem& box : frame.boxes)
-            if (!isReplacedByModel(box) && boxOccludes(box))
+        {
+            const bool tiledWall = isWallKind(box.modelKind) && propModelFor(box.modelKind) != nullptr;
+            if (!isReplacedByModel(box) && (tiledWall || !focusCull.blocksBox(box)) && boxOccludes(box))
                 ghosts_.push_back({depth(box.worldCenter), nullptr, &box});
+        }
         std::stable_sort(ghosts_.begin(), ghosts_.end(),
             [](const GhostEntry& a, const GhostEntry& b) { return a.depth > b.depth; });
 
@@ -800,21 +967,23 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
             if (ghost.tank)
             {
                 const auto& tank = *ghost.tank;
-                tankModel_->draw(
-                    tank.pose,
-                    tank.tint,
-                    view,
-                    projection,
-                    ghostAlpha,
-                    TankRenderFilter::HullOnly,
-                    tank.redOverlayAlpha,
-                    tank.modelScale,
-                    tank.recolorByLuminance);
+                if (SandTankModel* rig = resolveRigModel(tank.modelKind))
+                {
+                    rig->draw(
+                        tank.pose,
+                        tank.tint,
+                        view,
+                        projection,
+                        ghostAlpha,
+                        TankRenderFilter::HullOnly,
+                        tank.redOverlayAlpha,
+                        sandTankScaleFor(tank));
+                }
             }
             else if (SandTankModel* model = propModelFor(ghost.box->modelKind))
             {
                 model->beginBatch(view, projection, ghostAlpha);
-                drawPropItemInBatch(*model, *ghost.box, frustum);
+                drawPropItemInBatch(*model, *ghost.box, frustum, focusCull);
                 model->endBatch();
             }
             else
@@ -876,32 +1045,51 @@ void PreviewRenderer::drawShadowCasters(const game::PreviewFrame& frame, const g
         return;
 
     const Frustum frustum = Frustum::fromViewProjection(lightProjection * lightView);
+    const CameraFocusCull noFocusCull{};
     const bool tankGlbReady = (tankModel_ && tankModel_->ready());
-
-    if (tankGlbReady && !frame.tanks.empty())
+    const bool hoverGlbReady = (hoverEnemyModel_ && hoverEnemyModel_->ready());
+    const auto resolveRigModel = [&](shared::TankModelKind kind) -> SandTankModel*
     {
-        bool tankBatchOpen = false;
-        for (const game::PreviewTankItem& tank : frame.tanks)
+        if ((kind == shared::TankModelKind::HoverEnemy || kind == shared::TankModelKind::HoverEnemyHeavy)
+            && hoverGlbReady)
+            return hoverEnemyModel_.get();
+        if (tankGlbReady)
+            return tankModel_.get();
+        return nullptr;
+    };
+
+    if (!frame.tanks.empty())
+    {
+        SandTankModel* const tankRigs[2]{tankModel_.get(), hoverEnemyModel_.get()};
+        for (SandTankModel* rig : tankRigs)
         {
-            const float cullRadius = tank.boundingRadius * std::max(tank.modelScale, 1.0f) * 1.35f;
-            if (cullRadius > 0.0f && !frustum.intersectsSphere(tank.worldCenter, cullRadius))
+            if (!rig || !rig->ready())
                 continue;
-            if (!tankBatchOpen)
+            bool batchOpen = false;
+            for (const game::PreviewTankItem& tank : frame.tanks)
             {
-                tankModel_->beginBatch(lightView, lightProjection, 1.0f);
-                tankBatchOpen = true;
+                if (resolveRigModel(tank.modelKind) != rig)
+                    continue;
+                const float modelScale = sandTankScaleFor(tank);
+                const float cullRadius = tank.boundingRadius * std::max(modelScale, 1.0f) * 1.35f;
+                if (cullRadius > 0.0f && !frustum.intersectsSphere(tank.worldCenter, cullRadius))
+                    continue;
+                if (!batchOpen)
+                {
+                    rig->beginBatch(lightView, lightProjection, 1.0f);
+                    batchOpen = true;
+                }
+                rig->drawInBatch(
+                    tank.pose,
+                    glm::vec3{1.0f},
+                    1.0f,
+                    TankRenderFilter::All,
+                    0.0f,
+                    modelScale);
             }
-            tankModel_->drawInBatch(
-                tank.pose,
-                tank.tint,
-                1.0f,
-                TankRenderFilter::All,
-                0.0f,
-                tank.modelScale,
-                false);
+            if (batchOpen)
+                rig->endBatch();
         }
-        if (tankBatchOpen)
-            tankModel_->endBatch();
     }
 
     propQueue_.clear();
@@ -924,7 +1112,7 @@ void PreviewRenderer::drawShadowCasters(const game::PreviewFrame& frame, const g
         model->beginBatch(lightView, lightProjection, 1.0f);
         while (i < propQueue_.size() && propQueue_[i].model == model)
         {
-            drawPropItemInBatch(*model, *propQueue_[i].box, frustum);
+            drawPropItemInBatch(*model, *propQueue_[i].box, frustum, noFocusCull);
             ++i;
         }
         model->endBatch();
@@ -934,7 +1122,8 @@ void PreviewRenderer::drawShadowCasters(const game::PreviewFrame& frame, const g
     bool boxShaderBound = false;
     for (const game::PreviewBoxItem& box : frame.boxes)
     {
-        if (box.wireframe || isShadowSkipped(box.modelKind) || (box.tankFallback && tankGlbReady))
+        if (box.wireframe || isShadowSkipped(box.modelKind)
+            || (box.tankFallback && resolveRigModel(box.fallbackTankKind) != nullptr))
             continue;
         if (propModelFor(box.modelKind) != nullptr ||
             (box.modelKind == shared::BoxModelKind::Ramp && !rampModelReady) ||
@@ -990,6 +1179,12 @@ void PreviewRenderer::shutdown()
         floorProgram_ = 0;
     }
     floorUniforms_ = {};
+    floorVsPath_.clear();
+    floorFsPath_.clear();
+    floorShaderLinked_ = false;
+    floorAlbedoSize_ = glm::ivec2{0};
+    floorHeightSize_ = glm::ivec2{0};
+    floorDiagLogged_ = false;
 
     if (lineVbo_ != 0)
     {
@@ -1016,6 +1211,7 @@ void PreviewRenderer::shutdown()
     projectileModel_.reset();
     barrelDamagedModel_.reset();
     barrelIntactModel_.reset();
+    hoverEnemyModel_.reset();
     tankModel_.reset();
     cubeModel_.reset();
     transparentShader_.reset();

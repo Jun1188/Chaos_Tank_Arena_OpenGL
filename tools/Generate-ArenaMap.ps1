@@ -72,7 +72,14 @@ try {
     $enemies = @(foreach ($enemy in $map.enemies) {
         $offset = $patrol.Count
         foreach ($waypoint in $enemy.patrol) { $patrol.Add('{' + (Read-Point $waypoint 'patrol') + '}') }
-        '{' + (Read-Spawn $enemy 'enemy') + ', ' + $offset + ', ' + ($patrol.Count - $offset) + '}'
+        $enemyType = ''
+        if ($enemy.PSObject.Properties['type'] -and $null -ne $enemy.type -and "$($enemy.type)".Length -gt 0) {
+            $enemyType = "$($enemy.type)".ToLowerInvariant()
+            if ($enemyType -notin @('red', 'heavy', 'hover')) {
+                throw "enemy.type must be 'red', 'heavy', or 'hover' (got '$enemyType')."
+            }
+        }
+        '{' + (Read-Spawn $enemy 'enemy') + ', ' + $offset + ', ' + ($patrol.Count - $offset) + ', "' + $enemyType + '"}'
     })
     if ($enemies.Count -lt 1) { throw 'The map must contain at least one enemy.' }
 
