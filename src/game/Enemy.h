@@ -99,6 +99,8 @@ public:
     float recoveryHoldSec{0.0f};
     float strafePhase{0.0f};
     float hitFlashRemaining{0.0f};
+    // Seconds since this enemy died (-1 while alive). The wreck stays under its smoke for a moment.
+    float deathElapsed{-1.0f};
     bool hasLastKnownPlayerPos{false};
     EnemyAiMode lastMode{EnemyAiMode::Patrol};
     std::string lastNodePath{}; // BT path of the action that produced the last command

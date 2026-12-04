@@ -119,6 +119,14 @@ public:
     // Editor move: place the hull on new ground, keep HP, facing and turret; clear motion and air state.
     void teleport(const glm::vec3& groundPos);
     void triggerExplosionJump(const glm::vec3& horizontalDirXZ, bool enhanced = false);
+    // Shift+Space: a blast behind the hull shoves it forward along the ground and fills the dash charge,
+    // so holding Shift keeps the top speed.
+    void triggerExplosiveDash(const glm::vec3& dirXZ);
+    // Holding Shift while driving builds dash charge (0..1) that keeps raising the top speed.
+    float dashCharge() const { return dashCharge_; }
+    // Ends the charge. stunSeconds > 0 also stops the hull and ignores drive input for that long
+    // (hitting a wall); 0 only clears the charge (a ram already launched the hull).
+    void haltDash(float stunSeconds);
     void applyFireRecoil(const glm::vec3& fireForward);
     // Normal (non-explosive) shell hit: knockback only (push + small hop, no spin). Explosions use
     // applyComicLaunch(ComicImpact::Blast, ...) instead.
@@ -214,6 +222,8 @@ private:
     float driveBasisYaw_{0.0f};
     glm::vec3 recoilSlideVelXZ_{0.0f};
     float boostBlend_{0.0f};
+    float dashCharge_{0.0f};
+    float dashHalt_{0.0f};
     float launchLock_{0.0f};
     bool comicFlight_{false};
     glm::vec3 comicSpinAxisLocal_{1.0f, 0.0f, 0.0f};

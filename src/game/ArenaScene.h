@@ -2,6 +2,7 @@
 
 #include "game/Enemy.h"
 #include "game/GameHud.h"
+#include "game/SoundBank.h"
 #include "game/MapData.h"
 #include "game/Physics.h"
 #include "game/TankEntity.h"
@@ -79,6 +80,14 @@ struct PreviewFrame : shared::RenderFrameSnapshot
     // Dash / mega gauges and the flag goal for the HUD.
     HudLoopState loop{};
     std::vector<ShellTrailView> shellTrails{};
+    // Dying enemies: main.cpp keeps pouring smoke here so the wreck vanishes inside it.
+    struct DeathSmogView
+    {
+        glm::vec3 position{0.0f};
+        float age{0.0f};
+        std::uint32_t id{0};
+    };
+    std::vector<DeathSmogView> deathSmogs{};
     // 0..1 strength of the player's own grounded drive input this tick (0 while locked, airborne or idle).
     // Gates the player afterimage so knockback, flips and blasts do not smear the hull.
     float playerDriveInput{0.0f};
@@ -147,6 +156,13 @@ public:
     glm::vec3 constrainCameraLook(const glm::vec3& eye, const glm::vec3& target, const glm::vec3& fallback) const;
 
     std::vector<shared::FXEvent> consumeEffects();
+    // Sound cues queued during fixed ticks since the last call (played by main.cpp).
+    std::vector<SoundCue> consumeSoundCues()
+    {
+        std::vector<SoundCue> cues;
+        cues.swap(soundCues_);
+        return cues;
+    }
     void clearFrameHits() { frameHits_.clear(); }
 
     // Live editor object management (docs/editor/LIVE_PROTOCOL.md). Call between fixed ticks.
@@ -234,7 +250,18 @@ private:
         bool primeDrums{true};
     };
     void applyExplosion(const ExplosionSpec& spec);
-    void launchSuperJump(const glm::vec3& aimForwardXZ);
+    // Shift+LMB (not zoomed) with a full dash gauge: homing missiles at the nearest enemies.
+    void fireMissileSalvo(const glm::vec3& aimForwardXZ);
+    // Shift+Space: blast behind the hull, fast forward shove, full dash charge.
+    void launchExplosiveDash(const glm::vec3& aimForwardXZ);
+    void checkDashImpacts();
+    float explosiveDashCooldown_{0.0f};
+    std::vector<SoundCue> soundCues_{};
+    void cue(SoundId id, const glm::vec3& position, float volume = 1.0f, float pitch = 1.0f)
+    {
+        if (soundCues_.size() < 64)
+            soundCues_.push_back({id, position, volume, pitch});
+    }
     ZoomPick autoLockPick(const ZoomPick& raw, const PresentedView& view) const;
     float dashGauge_{0.0f};
     float megaGauge_{0.0f};

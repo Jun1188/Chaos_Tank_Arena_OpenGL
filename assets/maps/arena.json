@@ -18,692 +18,692 @@
                       "z":  -148.75,
                       "width":  240,
                       "depth":  2.5,
-                      "height":  8
+                      "height":  13
                   },
                   {
                       "x":  -118.75,
                       "z":  0,
                       "width":  2.5,
                       "depth":  300,
-                      "height":  8
+                      "height":  13
                   },
                   {
                       "x":  0,
                       "z":  148.75,
                       "width":  240,
                       "depth":  2.5,
-                      "height":  8
+                      "height":  13
                   },
                   {
                       "x":  118.75,
                       "z":  0,
                       "width":  2.5,
                       "depth":  300,
-                      "height":  8
+                      "height":  13
                   },
                   {
                       "x":  -41,
                       "z":  100.75,
                       "width":  22.5,
                       "depth":  2.5,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  -41,
                       "z":  115.25,
                       "width":  22.5,
                       "depth":  2.5,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  41,
                       "z":  100.75,
                       "width":  22.5,
                       "depth":  2.5,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  41,
                       "z":  115.25,
                       "width":  22.5,
                       "depth":  2.5,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  72.75,
                       "z":  72,
                       "width":  2.5,
                       "depth":  24.5,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  87.25,
                       "z":  72,
                       "width":  2.5,
                       "depth":  24.5,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  39,
                       "z":  28.75,
                       "width":  22.5,
                       "depth":  2.5,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  39,
                       "z":  43.25,
                       "width":  22.5,
                       "depth":  2.5,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  -39.5,
                       "z":  28.75,
                       "width":  23.5,
                       "depth":  2.5,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  -39.5,
                       "z":  43.25,
                       "width":  23.5,
                       "depth":  2.5,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  -87.25,
                       "z":  -0.5,
                       "width":  2.5,
                       "depth":  21.5,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  -72.75,
                       "z":  -0.5,
                       "width":  2.5,
                       "depth":  21.5,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  -41,
                       "z":  -43.25,
                       "width":  22.5,
                       "depth":  2.5,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  -41,
                       "z":  -28.75,
                       "width":  22.5,
                       "depth":  2.5,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  39.5,
                       "z":  -43.25,
                       "width":  19.5,
                       "depth":  2.5,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  39.5,
                       "z":  -28.75,
                       "width":  19.5,
                       "depth":  2.5,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  72.75,
                       "z":  -73,
                       "width":  2.5,
                       "depth":  22.5,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  87.25,
                       "z":  -73,
                       "width":  2.5,
                       "depth":  22.5,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  40.5,
                       "z":  -115.25,
                       "width":  21.5,
                       "depth":  2.5,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  40.5,
                       "z":  -100.75,
                       "width":  21.5,
                       "depth":  2.5,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  -39.5,
                       "z":  -115.25,
                       "width":  19.5,
                       "depth":  2.5,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  -39.5,
                       "z":  -100.75,
                       "width":  19.5,
                       "depth":  2.5,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  -80,
                       "z":  83,
                       "width":  60.5,
                       "depth":  2.5,
-                      "height":  6
+                      "height":  10
                   },
                   {
                       "x":  -80,
                       "z":  133,
                       "width":  60.5,
                       "depth":  2.5,
-                      "height":  6
+                      "height":  10
                   },
                   {
                       "x":  -109,
                       "z":  108,
                       "width":  2.5,
                       "depth":  52.5,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  -51,
                       "z":  91.875,
                       "width":  2.5,
                       "depth":  20.25,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  -51,
                       "z":  124.125,
                       "width":  2.5,
                       "depth":  20.25,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  0,
                       "z":  83,
                       "width":  64.5,
                       "depth":  2.5,
-                      "height":  5
+                      "height":  10
                   },
                   {
                       "x":  0,
                       "z":  133,
                       "width":  64.5,
                       "depth":  2.5,
-                      "height":  5
+                      "height":  10
                   },
                   {
                       "x":  -31,
                       "z":  91.875,
                       "width":  2.5,
                       "depth":  20.25,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  -31,
                       "z":  124.125,
                       "width":  2.5,
                       "depth":  20.25,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  31,
                       "z":  91.875,
                       "width":  2.5,
                       "depth":  20.25,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  31,
                       "z":  124.125,
                       "width":  2.5,
                       "depth":  20.25,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  61.875,
                       "z":  83,
                       "width":  24.25,
                       "depth":  2.5,
-                      "height":  6
+                      "height":  10
                   },
                   {
                       "x":  98.125,
                       "z":  83,
                       "width":  24.25,
                       "depth":  2.5,
-                      "height":  6
+                      "height":  10
                   },
                   {
                       "x":  80,
                       "z":  133,
                       "width":  60.5,
                       "depth":  2.5,
-                      "height":  6
+                      "height":  10
                   },
                   {
                       "x":  51,
                       "z":  91.875,
                       "width":  2.5,
                       "depth":  20.25,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  51,
                       "z":  124.125,
                       "width":  2.5,
                       "depth":  20.25,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  109,
                       "z":  108,
                       "width":  2.5,
                       "depth":  52.5,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  80,
                       "z":  11,
                       "width":  64.5,
                       "depth":  2.5,
-                      "height":  5
+                      "height":  10
                   },
                   {
                       "x":  60.875,
                       "z":  61,
                       "width":  26.25,
                       "depth":  2.5,
-                      "height":  5
+                      "height":  10
                   },
                   {
                       "x":  99.125,
                       "z":  61,
                       "width":  26.25,
                       "depth":  2.5,
-                      "height":  5
+                      "height":  10
                   },
                   {
                       "x":  49,
                       "z":  19.875,
                       "width":  2.5,
                       "depth":  20.25,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  49,
                       "z":  52.125,
                       "width":  2.5,
                       "depth":  20.25,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  111,
                       "z":  36,
                       "width":  2.5,
                       "depth":  52.5,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  0,
                       "z":  9,
                       "width":  60.5,
                       "depth":  2.5,
-                      "height":  6
+                      "height":  10
                   },
                   {
                       "x":  0,
                       "z":  63,
                       "width":  60.5,
                       "depth":  2.5,
-                      "height":  6
+                      "height":  10
                   },
                   {
                       "x":  -29,
                       "z":  18.875,
                       "width":  2.5,
                       "depth":  22.25,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  -29,
                       "z":  53.125,
                       "width":  2.5,
                       "depth":  22.25,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  29,
                       "z":  18.875,
                       "width":  2.5,
                       "depth":  22.25,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  29,
                       "z":  53.125,
                       "width":  2.5,
                       "depth":  22.25,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  -98.625,
                       "z":  9,
                       "width":  25.25,
                       "depth":  2.5,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  -61.375,
                       "z":  9,
                       "width":  25.25,
                       "depth":  2.5,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  -80,
                       "z":  63,
                       "width":  62.5,
                       "depth":  2.5,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  -110,
                       "z":  36,
                       "width":  2.5,
                       "depth":  56.5,
-                      "height":  5
+                      "height":  10
                   },
                   {
                       "x":  -50,
                       "z":  18.875,
                       "width":  2.5,
                       "depth":  22.25,
-                      "height":  5
+                      "height":  10
                   },
                   {
                       "x":  -50,
                       "z":  53.125,
                       "width":  2.5,
                       "depth":  22.25,
-                      "height":  5
+                      "height":  10
                   },
                   {
                       "x":  -80,
                       "z":  -62,
                       "width":  60.5,
                       "depth":  2.5,
-                      "height":  6
+                      "height":  10
                   },
                   {
                       "x":  -98.125,
                       "z":  -10,
                       "width":  24.25,
                       "depth":  2.5,
-                      "height":  6
+                      "height":  10
                   },
                   {
                       "x":  -61.875,
                       "z":  -10,
                       "width":  24.25,
                       "depth":  2.5,
-                      "height":  6
+                      "height":  10
                   },
                   {
                       "x":  -109,
                       "z":  -36,
                       "width":  2.5,
                       "depth":  54.5,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  -51,
                       "z":  -52.625,
                       "width":  2.5,
                       "depth":  21.25,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  -51,
                       "z":  -19.375,
                       "width":  2.5,
                       "depth":  21.25,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  0,
                       "z":  -61,
                       "width":  64.5,
                       "depth":  2.5,
-                      "height":  6
+                      "height":  10
                   },
                   {
                       "x":  0,
                       "z":  -11,
                       "width":  64.5,
                       "depth":  2.5,
-                      "height":  6
+                      "height":  10
                   },
                   {
                       "x":  -31,
                       "z":  -52.125,
                       "width":  2.5,
                       "depth":  20.25,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  -31,
                       "z":  -19.875,
                       "width":  2.5,
                       "depth":  20.25,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  31,
                       "z":  -52.125,
                       "width":  2.5,
                       "depth":  20.25,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  31,
                       "z":  -19.875,
                       "width":  2.5,
                       "depth":  20.25,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  60.375,
                       "z":  -63,
                       "width":  27.25,
                       "depth":  2.5,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  99.625,
                       "z":  -63,
                       "width":  27.25,
                       "depth":  2.5,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  80,
                       "z":  -9,
                       "width":  66.5,
                       "depth":  2.5,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  48,
                       "z":  -53.125,
                       "width":  2.5,
                       "depth":  22.25,
-                      "height":  5
+                      "height":  10
                   },
                   {
                       "x":  48,
                       "z":  -18.875,
                       "width":  2.5,
                       "depth":  22.25,
-                      "height":  5
+                      "height":  10
                   },
                   {
                       "x":  112,
                       "z":  -36,
                       "width":  2.5,
                       "depth":  56.5,
-                      "height":  5
+                      "height":  10
                   },
                   {
                       "x":  80,
                       "z":  -133,
                       "width":  62.5,
                       "depth":  2.5,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  61.375,
                       "z":  -83,
                       "width":  25.25,
                       "depth":  2.5,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  98.625,
                       "z":  -83,
                       "width":  25.25,
                       "depth":  2.5,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  50,
                       "z":  -124.125,
                       "width":  2.5,
                       "depth":  20.25,
-                      "height":  5
+                      "height":  10
                   },
                   {
                       "x":  50,
                       "z":  -91.875,
                       "width":  2.5,
                       "depth":  20.25,
-                      "height":  5
+                      "height":  10
                   },
                   {
                       "x":  110,
                       "z":  -108,
                       "width":  2.5,
                       "depth":  52.5,
-                      "height":  5
+                      "height":  10
                   },
                   {
                       "x":  0,
                       "z":  -134,
                       "width":  64.5,
                       "depth":  2.5,
-                      "height":  5
+                      "height":  10
                   },
                   {
                       "x":  0,
                       "z":  -82,
                       "width":  64.5,
                       "depth":  2.5,
-                      "height":  5
+                      "height":  10
                   },
                   {
                       "x":  -31,
                       "z":  -124.625,
                       "width":  2.5,
                       "depth":  21.25,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  -31,
                       "z":  -91.375,
                       "width":  2.5,
                       "depth":  21.25,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  31,
                       "z":  -124.625,
                       "width":  2.5,
                       "depth":  21.25,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  31,
                       "z":  -91.375,
                       "width":  2.5,
                       "depth":  21.25,
-                      "height":  4.5
+                      "height":  10
                   },
                   {
                       "x":  -80,
                       "z":  -135,
                       "width":  66.5,
                       "depth":  2.5,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  -80,
                       "z":  -81,
                       "width":  66.5,
                       "depth":  2.5,
-                      "height":  5.5
+                      "height":  10
                   },
                   {
                       "x":  -112,
                       "z":  -108,
                       "width":  2.5,
                       "depth":  56.5,
-                      "height":  5
+                      "height":  10
                   },
                   {
                       "x":  -48,
                       "z":  -125.125,
                       "width":  2.5,
                       "depth":  22.25,
-                      "height":  5
+                      "height":  10
                   },
                   {
                       "x":  -48,
                       "z":  -90.875,
                       "width":  2.5,
                       "depth":  22.25,
-                      "height":  5
+                      "height":  10
                   }
               ],
     "ramps":  [
                   {
-                      "x":  101,
-                      "z":  94,
+                      "x":  96,
+                      "z":  99,
                       "width":  6,
                       "length":  12,
                       "height":  2.5
                   },
                   {
-                      "x":  -59,
-                      "z":  22,
+                      "x":  -64,
+                      "z":  27,
                       "width":  6,
                       "length":  12,
                       "height":  2.5
                   },
                   {
-                      "x":  101,
-                      "z":  -50,
+                      "x":  96,
+                      "z":  -45,
                       "width":  6,
                       "length":  12,
                       "height":  2.5
@@ -838,9 +838,39 @@
                     },
                     {
                         "x":  -70,
+                        "z":  28,
+                        "yaw":  90,
+                        "type":  "hover",
+                        "patrol":  [
+                                       {
+                                           "x":  -90,
+                                           "z":  44
+                                       },
+                                       {
+                                           "x":  -70,
+                                           "z":  44
+                                       },
+                                       {
+                                           "x":  -70,
+                                           "z":  28
+                                       },
+                                       {
+                                           "x":  -90,
+                                           "z":  28
+                                       }
+                                   ],
+                        "patrolSpline":  {
+                                             "enabled":  true,
+                                             "closed":  true,
+                                             "tension":  0,
+                                             "samples":  8
+                                         }
+                    },
+                    {
+                        "x":  -70,
                         "z":  -28,
                         "yaw":  0,
-                        "type":  "hover",
+                        "type":  "red",
                         "patrol":  [
                                        {
                                            "x":  -90,
@@ -858,19 +888,13 @@
                                            "x":  -90,
                                            "z":  -44
                                        }
-                                   ],
-                        "patrolSpline":  {
-                                             "enabled":  true,
-                                             "closed":  true,
-                                             "tension":  0,
-                                             "samples":  8
-                                         }
+                                   ]
                     },
                     {
                         "x":  10,
                         "z":  -44,
                         "yaw":  90,
-                        "type":  "red",
+                        "type":  "heavy",
                         "patrol":  [
                                        {
                                            "x":  -10,
@@ -894,7 +918,37 @@
                         "x":  70,
                         "z":  -44,
                         "yaw":  180,
-                        "type":  "heavy",
+                        "type":  "hover",
+                        "patrol":  [
+                                       {
+                                           "x":  70,
+                                           "z":  -28
+                                       },
+                                       {
+                                           "x":  90,
+                                           "z":  -28
+                                       },
+                                       {
+                                           "x":  90,
+                                           "z":  -44
+                                       },
+                                       {
+                                           "x":  70,
+                                           "z":  -44
+                                       }
+                                   ],
+                        "patrolSpline":  {
+                                             "enabled":  true,
+                                             "closed":  true,
+                                             "tension":  0,
+                                             "samples":  8
+                                         }
+                    },
+                    {
+                        "x":  90,
+                        "z":  -28,
+                        "yaw":  0,
+                        "type":  "red",
                         "patrol":  [
                                        {
                                            "x":  70,
@@ -918,7 +972,7 @@
                         "x":  70,
                         "z":  -100,
                         "yaw":  -90,
-                        "type":  "hover",
+                        "type":  "heavy",
                         "patrol":  [
                                        {
                                            "x":  70,
@@ -936,6 +990,30 @@
                                            "x":  70,
                                            "z":  -116
                                        }
+                                   ]
+                    },
+                    {
+                        "x":  10,
+                        "z":  -100,
+                        "yaw":  0,
+                        "type":  "hover",
+                        "patrol":  [
+                                       {
+                                           "x":  -10,
+                                           "z":  -100
+                                       },
+                                       {
+                                           "x":  10,
+                                           "z":  -100
+                                       },
+                                       {
+                                           "x":  10,
+                                           "z":  -116
+                                       },
+                                       {
+                                           "x":  -10,
+                                           "z":  -116
+                                       }
                                    ],
                         "patrolSpline":  {
                                              "enabled":  true,
@@ -945,9 +1023,9 @@
                                          }
                     },
                     {
-                        "x":  10,
-                        "z":  -100,
-                        "yaw":  0,
+                        "x":  -10,
+                        "z":  -116,
+                        "yaw":  180,
                         "type":  "red",
                         "patrol":  [
                                        {
@@ -989,6 +1067,108 @@
                                        {
                                            "x":  -90,
                                            "z":  -116
+                                       }
+                                   ]
+                    },
+                    {
+                        "x":  -90,
+                        "z":  -100,
+                        "yaw":  -90,
+                        "type":  "hover",
+                        "patrol":  [
+                                       {
+                                           "x":  -90,
+                                           "z":  -100
+                                       },
+                                       {
+                                           "x":  -70,
+                                           "z":  -100
+                                       },
+                                       {
+                                           "x":  -70,
+                                           "z":  -116
+                                       },
+                                       {
+                                           "x":  -90,
+                                           "z":  -116
+                                       }
+                                   ],
+                        "patrolSpline":  {
+                                             "enabled":  true,
+                                             "closed":  true,
+                                             "tension":  0,
+                                             "samples":  8
+                                         }
+                    },
+                    {
+                        "x":  78,
+                        "z":  81.25,
+                        "yaw":  -90,
+                        "type":  "red",
+                        "patrol":  [
+                                       {
+                                           "x":  78,
+                                           "z":  81.25
+                                       },
+                                       {
+                                           "x":  82,
+                                           "z":  81.25
+                                       },
+                                       {
+                                           "x":  82,
+                                           "z":  62.75
+                                       },
+                                       {
+                                           "x":  78,
+                                           "z":  62.75
+                                       }
+                                   ]
+                    },
+                    {
+                        "x":  -48.25,
+                        "z":  38,
+                        "yaw":  -90,
+                        "type":  "heavy",
+                        "patrol":  [
+                                       {
+                                           "x":  -48.25,
+                                           "z":  38
+                                       },
+                                       {
+                                           "x":  -30.75,
+                                           "z":  38
+                                       },
+                                       {
+                                           "x":  -30.75,
+                                           "z":  34
+                                       },
+                                       {
+                                           "x":  -48.25,
+                                           "z":  34
+                                       }
+                                   ]
+                    },
+                    {
+                        "x":  -49.25,
+                        "z":  110,
+                        "yaw":  -90,
+                        "type":  "red",
+                        "patrol":  [
+                                       {
+                                           "x":  -49.25,
+                                           "z":  110
+                                       },
+                                       {
+                                           "x":  -32.75,
+                                           "z":  110
+                                       },
+                                       {
+                                           "x":  -32.75,
+                                           "z":  106
+                                       },
+                                       {
+                                           "x":  -49.25,
+                                           "z":  106
                                        }
                                    ]
                     }

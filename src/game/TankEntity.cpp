@@ -13,6 +13,10 @@ namespace
 constexpr float kBarrelReturnSeconds = 0.26f;
 constexpr float kBarrelTravel = 0.55f;
 constexpr float kMaxAirRiseSpeed = 17.5f;
+constexpr float kDashChargeSeconds = 2.2f;     // holding Shift this long reaches full dash charge
+constexpr float kDashChargeSpeedBonus = 1.1f;  // full charge = boosted speed x 2.1 (~51 m/s)
+constexpr float kExplosiveDashSpeed = 26.0f;   // Shift+Space shove on top of the drive speed
+constexpr float kMaxGroundSpeed = 60.0f;
 
 float smoothProgress(float t)
 {
@@ -238,6 +242,8 @@ void TankEntity::reset(EntityId id, const glm::vec3& groundPos, float bodyYawRad
     recoilSlideVelXZ_ = glm::vec3{0.0f};
     driveTiltLocked_ = false;
     boostBlend_ = 0.0f;
+    dashCharge_ = 0.0f;
+    dashHalt_ = 0.0f;
     launchLock_ = 0.0f;
     comicFlight_ = false;
     comicSpinRemaining_ = comicSpinTotal_ = comicSpinRate_ = 0.0f;
@@ -359,6 +365,34 @@ void TankEntity::triggerExplosionJump(const glm::vec3& horizontalDirXZ, bool enh
     airRecoilCount_ = 0;
     landingStartHeight_ = landingAlignment_ = 0.0f;
     tookOffThisTick_ = true;
+}
+
+void TankEntity::triggerExplosiveDash(const glm::vec3& dirXZ)
+{
+    if (!alive() || curr_.airborne)
+        return;
+    glm::vec3 dir{dirXZ.x, 0.0f, dirXZ.z};
+    const float len = glm::length(dir);
+    dir = len > 1e-4f ? dir / len : glm::vec3{-std::sin(curr_.bodyYaw), 0.0f, -std::cos(curr_.bodyYaw)};
+    // The slide term decays over ~0.3 s on top of the boosted drive speed.
+    recoilSlideVelXZ_ = dir * kExplosiveDashSpeed;
+    dashCharge_ = 1.0f;
+    dashHalt_ = 0.0f;
+    boostBlend_ = 1.0f;
+    curr_.bodyYaw = std::atan2(-dir.x, -dir.z);
+}
+
+void TankEntity::haltDash(float stunSeconds)
+{
+    dashCharge_ = 0.0f;
+    recoilSlideVelXZ_ = glm::vec3{0.0f};
+    if (stunSeconds > 0.0f)
+    {
+        dashHalt_ = stunSeconds;
+        boostBlend_ = 0.0f;
+        curr_.velocity.x = 0.0f;
+        curr_.velocity.z = 0.0f;
+    }
 }
 
 void TankEntity::applyFireRecoil(const glm::vec3& fireForward)
@@ -517,6 +551,7 @@ void TankEntity::applyComicLaunch(ComicImpact impact, const glm::vec3& awayDir, 
     comicSpinRate_ = std::clamp(comicSpinTotal_ / (flightTime * 0.7f), 12.0f, 55.0f);
     launchLock_ = std::max(launchLock_, lockSeconds);
     comicFlight_ = true;
+    dashCharge_ = 0.0f; // any comic launch ends a charge dash
 }
 
 // Wall ride: while flying from a comic launch, steering into a wall sticks the hull to it and
@@ -685,9 +720,30 @@ void TankEntity::applyDrive(
     }
     const bool launchLocked = curr_.airborne && launchLock_ > 0.0f;
 
+    // Dash charge: grows while Shift is held and the hull is driven, raising the top speed each second.
+    // Releasing Shift or the drive input drops it; a wall hit stops the hull for a moment (haltDash).
+    dashHalt_ = std::max(0.0f, dashHalt_ - dt);
+    if (dashHalt_ > 0.0f)
+    {
+        moveForwardInput = 0.0f;
+        moveRightInput = 0.0f;
+        boostActive = false;
+    }
+    const bool dashDriving = std::abs(moveForwardInput) + std::abs(moveRightInput) > 0.1f;
+    if (boostActive && dashDriving)
+    {
+        if (!curr_.airborne)
+            dashCharge_ = std::min(1.0f, dashCharge_ + dt / kDashChargeSeconds);
+    }
+    else
+    {
+        dashCharge_ = 0.0f;
+    }
+
     const float boostTarget = boostActive ? 1.0f : 0.0f;
     boostBlend_ += (boostTarget - boostBlend_) * (1.0f - std::exp(-(boostActive ? liveTuning().motion.boostInRate : liveTuning().motion.boostOutRate) * dt));
-    const float effectiveMoveSpeed = spec_.moveSpeed * glm::mix(1.0f, spec_.boostSpeedMultiplier, boostBlend_);
+    const float effectiveMoveSpeed = spec_.moveSpeed * glm::mix(1.0f, spec_.boostSpeedMultiplier, boostBlend_)
+        * (1.0f + kDashChargeSpeedBonus * dashCharge_);
 
     // AI uses the hull home basis. Player movement follows the live mouse direction.
     const glm::vec3 basisFwd = playerForwardXZ
@@ -754,8 +810,8 @@ void TankEntity::applyDrive(
         recoilSlideVelXZ_ *= std::exp(-3.8f * dt);
         glm::vec3 groundVel = moveDirXZ * effectiveMoveSpeed + recoilSlideVelXZ_;
         const float groundSpeed = glm::length(groundVel);
-        if (groundSpeed > 38.0f)
-            groundVel *= 38.0f / groundSpeed;
+        if (groundSpeed > kMaxGroundSpeed)
+            groundVel *= kMaxGroundSpeed / groundSpeed;
         glm::vec3 candidatePos{
             std::clamp(curr_.bodyPos.x + groundVel.x * dt, -arenaHalfExtents.x, arenaHalfExtents.x),
             curr_.bodyPos.y,

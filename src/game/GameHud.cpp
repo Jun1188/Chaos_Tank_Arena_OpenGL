@@ -300,7 +300,7 @@ void GameHud::draw(const shared::RenderFrameSnapshot& frame, const shared::Prese
         // Dash gauge (fills while boosting; full = Shift+Space super jump) and blue mega gauge (fills per hit).
         const float dashRatio = std::clamp(loop.dashGauge, 0.0f, 1.0f);
         const bool dashReady = dashRatio >= 1.0f;
-        pushText(panelX + 12.0f, panelY + 100.0f, 1.8f, dashReady ? "SUPER!" : "DASH", glm::vec4{1.0f, 0.62f, 0.30f, 0.94f});
+        pushText(panelX + 12.0f, panelY + 100.0f, 1.8f, dashReady ? "MISSILE" : "DASH", glm::vec4{1.0f, 0.62f, 0.30f, 0.94f});
         pushRect(panelX + 92.0f, panelY + 102.0f, panelW - 104.0f, 9.0f, glm::vec4{0.14f, 0.18f, 0.24f, 0.90f});
         pushRect(panelX + 92.0f, panelY + 102.0f, (panelW - 104.0f) * dashRatio, 9.0f,
             dashReady ? glm::vec4{1.0f, 0.45f, 0.12f, 1.0f} : glm::vec4{0.92f, 0.52f, 0.22f, 0.92f});
@@ -494,7 +494,7 @@ void GameHud::draw(const shared::RenderFrameSnapshot& frame, const shared::Prese
         const bool won = frame.matchOutcome == shared::MatchOutcome::Victory;
         const float scale = std::min({1.0f, winW / 540.0f, winH / 260.0f});
         const float bannerW = (isTitle ? 520.0f : 470.0f) * scale;
-        const float bannerH = (isTitle ? 220.0f : 150.0f) * scale;
+        const float bannerH = (isTitle ? 236.0f : 150.0f) * scale;
         const float bannerX = (winW - bannerW) * 0.5f;
         const float bannerY = (winH - bannerH) * 0.5f;
         const glm::vec4 accent = isTitle
@@ -516,8 +516,9 @@ void GameHud::draw(const shared::RenderFrameSnapshot& frame, const shared::Prese
             centerText(std::format("REACH THE FLAG OR DEFEAT ALL {} ENEMIES", frame.totalEnemies), 64.0f, 2.0f, caption);
             centerText("WASD MOVE  /  MOUSE AIM", 97.0f, 1.9f, caption);
             centerText("LMB FIRE  /  HOLD RMB TO ZOOM", 118.0f, 1.9f, caption);
-            centerText("SPACE JUMP  /  SHIFT+SPACE SUPER JUMP", 139.0f, 1.9f, caption);
-            centerText("ENTER START  /  ESC QUIT", 178.0f, 2.5f, accent);
+            centerText("SPACE JUMP  /  SHIFT+SPACE BLAST DASH", 139.0f, 1.9f, caption);
+            centerText("HOLD SHIFT CHARGE  /  SHIFT+LMB MISSILES", 160.0f, 1.9f, caption);
+            centerText("ENTER START  /  ESC QUIT", 192.0f, 2.5f, accent);
         }
         else
         {

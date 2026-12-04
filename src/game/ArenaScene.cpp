@@ -20,12 +20,17 @@ namespace
 {
 constexpr float kDashGaugeFillPerSec = 0.38f;  // seconds of boosting to charge a super jump: ~2.6
 constexpr float kMegaGaugePerHit = 0.2f;       // five player shell hits charge a mega shell
-constexpr float kEnemyDashSlow = 0.55f;        // enemy time scale = 1 - this * player boost blend
+constexpr float kEnemyDashSlow = 0.7f;         // enemy time scale = 1 - this * dash amount (min 0.3)
 constexpr float kGoalCaptureRadius = 3.5f;
 constexpr float kMissileLockRange = 80.0f;
 constexpr int kMaxMissiles = 6;
 constexpr float kMissileSpeed = 32.0f;
 constexpr float kMissileTurnRate = 4.0f;       // rad/s
+constexpr float kExplosiveDashCooldown = 0.9f;
+constexpr float kRamMinSpeed = 14.0f;          // charge-dash speed that turns a contact into a ram blast
+constexpr float kWallStunSeconds = 0.35f;
+constexpr float kWreckHoldSeconds = 1.0f;      // wreck stays drawn this long, under its smoke
+constexpr float kDeathSmogSeconds = 2.4f;
 constexpr float kFloorHalfThickness = 0.25f;
 constexpr float kDrumPrimeSeconds = 0.13f;
 constexpr float kDrumBlastSeconds = 0.36f;
@@ -607,6 +612,9 @@ void ArenaScene::firePlayerCannon(bool ignoreCooldown)
             megaGauge_ = 0.0f;
         }
         queueShot(player_, spawned, mega ? 1.9f : 1.0f);
+        cue(SoundId::CannonFire, spawned.pos, mega ? 1.2f : 0.9f, mega ? 0.8f : 1.0f);
+        if (mega)
+            cue(SoundId::MegaCharge, spawned.pos, 1.0f);
         player_.applyFireRecoil(spawned.velocity);
         explosionBursts_.push_back({spawned.pos, 0.0f, 0.18f});
         GAME_COMBAT_LOG(
@@ -724,7 +732,10 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
     trickshot_.adjustZoomAim(cmd.zoomMouseDelta);
 
     // Shift dash slows every enemy (movement, brain, cannon cooldown, shells) so the world feels slowed.
-    worldSlow_ = 1.0f - kEnemyDashSlow * std::clamp(player_.boostBlend(), 0.0f, 1.0f);
+    // Proportional to the dash: a light share from boosting, most of it from the built-up charge.
+    const float dashAmount = 0.35f * std::clamp(player_.boostBlend(), 0.0f, 1.0f) + 0.65f * player_.dashCharge();
+    worldSlow_ = 1.0f - kEnemyDashSlow * std::clamp(dashAmount, 0.0f, 1.0f);
+    explosiveDashCooldown_ = std::max(0.0f, explosiveDashCooldown_ - dt);
     const float enemyDt = dt * worldSlow_;
     player_.beginTick(dt);
     for (EnemyEntity& enemy : enemyView())
@@ -829,9 +840,10 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
                 GAME_COMBAT_LOG("[CP02] Airborne Mild Slow Toggle (Space) | TimeScale={:.2f}x", trickshot_.timeScale());
             }
         }
-        else if (cmd.enhancedJumpRequested && dashGauge_ >= 1.0f)
+        else if (cmd.enhancedJumpRequested)
         {
-            launchSuperJump(aimForwardXZ);
+            if (explosiveDashCooldown_ <= 0.0f)
+                launchExplosiveDash(aimForwardXZ);
         }
         else
         {
@@ -843,6 +855,7 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
             player_.triggerExplosionJump(
                 cmd.enhancedJumpRequested ? aimForwardXZ : jumpDir, cmd.enhancedJumpRequested);
             explosionBursts_.push_back({launchOrigin, 0.0f, 0.45f});
+            cue(SoundId::Explosion, launchOrigin, 0.55f, 1.3f);
             const float intensity = cmd.enhancedJumpRequested ? 1.55f : 1.15f;
             effects_.push_back({shared::FXKind::Takeoff, launchOrigin, glm::normalize(player_.velocity()),
                 intensity, player_.id()});
@@ -865,6 +878,7 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
 
     if (canDrive && cmd.boostActive && !player_.isAirborne())
         dashGauge_ = std::min(1.0f, dashGauge_ + kDashGaugeFillPerSec * dt);
+    checkDashImpacts();
 
     if (wasAirborne && !player_.isAirborne() && descentSpeed > 7.5f)
     {
@@ -953,6 +967,7 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
                 if (enemy.tank.tryFire(spawned, false))
                 {
                     queueShot(enemy.tank, spawned, 0.85f);
+                    cue(SoundId::CannonFire, spawned.pos, 0.7f, 1.12f);
                     enemy.tank.applyFireRecoil(spawned.velocity);
                     explosionBursts_.push_back({spawned.pos, 0.0f, 0.16f});
                 }
@@ -983,7 +998,12 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
 
     // LMB press while RMB-zoomed -> release zoom+slow and fire immediately!
     // Normal LMB press -> fire immediately!
-    if (playerCanAct && cmd.fireRequested)
+    // Shift + LMB without zoom fires the missile salvo when the dash gauge is full.
+    const bool missileShot = playerCanAct && cmd.fireRequested && cmd.boostActive
+        && !trickshot_.isZoomActive() && dashGauge_ >= 1.0f;
+    if (missileShot)
+        fireMissileSalvo(aimForwardXZ);
+    if (playerCanAct && cmd.fireRequested && !missileShot)
     {
         const bool wasRmbZoom = trickshot_.isRightMouseZoom();
         if (wasRmbZoom)
@@ -1009,6 +1029,27 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
         trickshot_.setSelectedTargetForTest(kInvalidEntityId);
         if (trickshot_.isZoomActive())
             trickshot_.endZoom("Target Defeated", player_.alive() && player_.isAirborne());
+    }
+
+    // Enemy death: one big blast when HP hits 0, then the wreck lingers under smoke and is hidden.
+    for (EnemyEntity& enemy : enemyView())
+    {
+        if (enemy.tank.alive())
+            continue;
+        if (enemy.deathElapsed < 0.0f)
+        {
+            enemy.deathElapsed = 0.0f;
+            const glm::vec3 center = enemy.tank.contactHull().center;
+            const glm::vec3 up{0.0f, 1.0f, 0.0f};
+            effects_.push_back({shared::FXKind::DrumExplosion, center, up, 1.25f, enemy.id});
+            effects_.push_back({shared::FXKind::Explosion, center + up * 0.6f, up, 1.6f, enemy.id});
+            explosionBursts_.push_back({center, 0.0f, 0.5f});
+            cue(SoundId::ExplosionBig, center, 1.1f);
+        }
+        else
+        {
+            enemy.deathElapsed += dt;
+        }
     }
 
     if (matchOutcome_ == shared::MatchOutcome::Playing)
@@ -1236,6 +1277,10 @@ void ArenaScene::applyExplosion(const ExplosionSpec& spec)
             effects_.push_back({shared::FXKind::Explosion, spec.center + up * 0.3f, up, spec.fxScale, spec.ownerId});
         }
         explosionBursts_.push_back({spec.center, 0.0f, 0.3f + 0.12f * spec.fxScale});
+        if (spec.fxScale >= 2.5f)
+            cue(SoundId::ExplosionBig, spec.center, 1.4f, 0.85f);
+        else
+            cue(SoundId::Explosion, spec.center, 0.9f);
     }
 
     auto blast = [&](TankEntity& tank, EnemyEntity* enemy) {
@@ -1266,18 +1311,103 @@ void ArenaScene::applyExplosion(const ExplosionSpec& spec)
                 primeDrum(drum);
 }
 
-void ArenaScene::launchSuperJump(const glm::vec3& aimForwardXZ)
+void ArenaScene::launchExplosiveDash(const glm::vec3& aimForwardXZ)
+{
+    explosiveDashCooldown_ = kExplosiveDashCooldown;
+    const glm::vec3 up{0.0f, 1.0f, 0.0f};
+    const glm::vec3 origin = player_.position();
+    player_.triggerExplosiveDash(aimForwardXZ);
+    // Blast behind the hull, dust under it.
+    effects_.push_back({shared::FXKind::Explosion, origin - aimForwardXZ * 1.4f + up * 0.4f, -aimForwardXZ, 1.3f, player_.id()});
+    effects_.push_back({shared::FXKind::Landing, origin, up, 1.2f, player_.id()});
+    explosionBursts_.push_back({origin - aimForwardXZ * 1.4f, 0.0f, 0.4f});
+    cue(SoundId::Explosion, origin, 0.75f, 1.2f);
+    cue(SoundId::DashWhoosh, origin, 1.0f);
+}
+
+// Charge-dash impacts, checked right after the player moves. A probe just ahead of the hull finds
+// what it is about to hit: a tank, the barricade or a drum blows up with both bodies thrown apart
+// (player backward, target forward) and damaged; a wall only stops the dash.
+void ArenaScene::checkDashImpacts()
+{
+    if (!player_.alive() || player_.isAirborne() || player_.dashCharge() <= 0.05f)
+        return;
+    const glm::vec3 velocity = player_.velocity();
+    glm::vec3 dir{velocity.x, 0.0f, velocity.z};
+    const float speed = glm::length(dir);
+    if (speed < kRamMinSpeed)
+        return;
+    dir /= speed;
+    const glm::vec3 up{0.0f, 1.0f, 0.0f};
+    OBB probe = player_.contactHull();
+    probe.center += dir * 0.45f;
+    const Physics::ContactMotion probeMotion = player_.contactMotion();
+    const float power = std::clamp(speed / 35.0f, 0.4f, 1.3f);
+
+    const auto ramBlast = [&](const glm::vec3& point) {
+        effects_.push_back({shared::FXKind::Explosion, point + up * 0.4f, -dir, 1.0f + 0.6f * power, player_.id()});
+        explosionBursts_.push_back({point, 0.0f, 0.35f});
+        cue(SoundId::RamCrash, point, 1.1f);
+        cue(SoundId::Explosion, point, 0.8f, 1.1f);
+        player_.haltDash(0.0f);
+        player_.applyComicLaunch(ComicImpact::Hit, -dir, 0.45f + 0.35f * power);
+        player_.applyDamage(static_cast<int>(4.0f + 8.0f * power));
+    };
+
+    for (EnemyEntity& enemy : enemyView())
+    {
+        if (!enemy.tank.alive())
+            continue;
+        Physics::ContactResponse contact;
+        if (!Physics::computeContactResponse(probe, probeMotion, enemy.tank.contactHull(), enemy.tank.contactMotion(), 0.65f, contact))
+            continue;
+        enemy.tank.applyComicLaunch(ComicImpact::Blast, dir, 0.6f + 0.5f * power);
+        enemy.tank.applyDamage(static_cast<int>(18.0f + 32.0f * power));
+        enemy.hitFlashRemaining = 0.22f;
+        ramBlast(contact.point);
+        return;
+    }
+    {
+        Physics::ContactResponse contact;
+        if (Physics::computeContactResponse(probe, probeMotion, barricade_.toOBB(), {}, 0.42f, contact))
+        {
+            barricade_.applyHitImpulse(contact.point, dir * (speed * 1.4f) + up * (speed * 0.3f));
+            ramBlast(contact.point);
+            return;
+        }
+    }
+    for (Drum& drum : drums_)
+    {
+        if (drum.phase != DrumPhase::Intact)
+            continue;
+        Physics::ContactResponse contact;
+        if (!Physics::computeContactResponse(probe, probeMotion, drum.box, {}, 0.42f, contact, true))
+            continue;
+        primeDrum(drum);
+        ramBlast(contact.point);
+        return;
+    }
+    // Walls: no blast, the dash just stops. Only head-on contacts count, so sliding along a
+    // corridor wall keeps the charge.
+    for (const OBB& wall : walls_)
+    {
+        Physics::ContactResponse contact;
+        if (!Physics::computeContactResponse(probe, probeMotion, wall, {}, 0.42f, contact, true))
+            continue;
+        if (std::abs(glm::dot(contact.normal, dir)) < 0.6f)
+            continue;
+        player_.haltDash(kWallStunSeconds);
+        effects_.push_back({shared::FXKind::Landing, contact.point, contact.normal, 0.9f, player_.id()});
+        cue(SoundId::WallThud, contact.point, 1.0f);
+        return;
+    }
+}
+
+void ArenaScene::fireMissileSalvo(const glm::vec3& aimForwardXZ)
 {
     dashGauge_ = 0.0f;
     const glm::vec3 origin = player_.position();
-    player_.applyComicLaunch(ComicImpact::SuperJump, aimForwardXZ, 1.0f);
     const glm::vec3 up{0.0f, 1.0f, 0.0f};
-    explosionBursts_.push_back({origin, 0.0f, 0.6f});
-    effects_.push_back({shared::FXKind::Explosion, origin + up * 0.3f, up, 1.4f, player_.id()});
-    const glm::vec3 launchVel = player_.velocity();
-    effects_.push_back({shared::FXKind::Takeoff, origin,
-        glm::dot(launchVel, launchVel) > 1e-4f ? glm::normalize(launchVel) : up, 2.0f, player_.id()});
-    trickshot_.onTakeoff(true);
 
     // Missile salvo at the nearest live enemies in range.
     std::vector<std::pair<float, EntityId>> targets{};
@@ -1310,6 +1440,8 @@ void ArenaScene::launchSuperJump(const glm::vec3& aimForwardXZ)
         missile.velocity = glm::normalize(up + right * (0.35f * lane) + aimForwardXZ * 0.3f) * 14.0f;
         projectiles_.push_back(missile);
         effects_.push_back({shared::FXKind::Fired, missile.pos, glm::normalize(missile.velocity), 0.6f, player_.id()});
+        if (i < 3)
+            cue(SoundId::MissileLaunch, missile.pos, 0.8f, 0.9f + 0.1f * static_cast<float>(i));
     }
 }
 
@@ -1321,6 +1453,7 @@ void ArenaScene::explodeDrum(Drum& drum)
     drum.phaseElapsed = 0.0f;
     const auto center = drum.box.center;
     fx::appendDrumExplosionFx(effects_, center, center.y - drum.box.halfExtents.y, drum.id);
+    cue(SoundId::ExplosionBig, center, 1.0f, 1.1f);
     explosionBursts_.push_back({center, 0.0f, kDrumBlastSeconds});
     // Drum FX is already emitted above; the drum itself owns no tank, so it hurts everyone.
     // Nearby drums are primed below with the shorter 5 m chain radius.
@@ -1608,6 +1741,7 @@ void ArenaScene::stepProjectiles(float dt)
         if (contact.hit)
         {
             const bool tankHit = contact.part == PartKind::Body || contact.part == PartKind::Turret || contact.part == PartKind::Barrel;
+            cue(SoundId::ShellHit, contact.point, tankHit ? 1.0f : 0.45f, tankHit ? 1.0f : 0.8f);
             effects_.push_back({tankHit ? shared::FXKind::HitTank : shared::FXKind::Impact,
                 contact.point, contact.normal, 1.0f, proj.ownerId, contact.entityId});
         }
@@ -1927,6 +2061,10 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
 
     for (const EnemyEntity& enemy : enemyView())
     {
+        if (enemy.deathElapsed >= 0.0f && enemy.deathElapsed < kDeathSmogSeconds)
+            frame.deathSmogs.push_back({enemy.tank.contactHull().center, enemy.deathElapsed, enemy.id});
+        if (enemy.deathElapsed > kWreckHoldSeconds)
+            continue; // gone: the smoke already covers the spot
         const shared::TankModelKind enemyModelKind = enemy.modelKind();
         const float hpRatio = (enemy.tank.maxHp() > 0)
             ? static_cast<float>(enemy.tank.hp()) / static_cast<float>(enemy.tank.maxHp())

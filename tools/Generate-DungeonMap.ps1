@@ -4,7 +4,7 @@
 .PARAMETER OutputMap
     Destination JSON path. Defaults to assets/maps/arena.json in this repository.
 .PARAMETER Seed
-    Seed for room dimensions, wall heights, and barrel positions. Defaults to 4817.
+    Seed for room dimensions and barrel positions. Defaults to 4817.
 .EXAMPLE
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Generate-DungeonMap.ps1
 #>
@@ -26,10 +26,11 @@ $depth = 300
 $wallThickness = 2.5
 $halfWall = $wallThickness / 2
 $halfDoor = 6
-$corridorWallHeight = 4.5
+$corridorWallHeight = 10.0
 $random = [System.Random]::new($Seed)
 $walls = [System.Collections.Generic.List[object]]::new()
 $laneMarks = [System.Collections.Generic.List[object]]::new()
+$corridors = [System.Collections.Generic.List[object]]::new()
 
 function Add-Wall([bool]$AlongX, [double]$Cross, [double]$Start, [double]$End, [double]$Height) {
     $middle = ($Start + $End) / 2
@@ -59,8 +60,8 @@ function Add-RoomSide([bool]$AlongX, [double]$Cross, [double]$Center, [double]$H
 $halfWidth = $width / 2
 $halfDepth = $depth / 2
 foreach ($sign in @(-1, 1)) {
-    Add-Wall $true ($sign * ($halfDepth - $halfWall)) (-$halfWidth) $halfWidth 8
-    Add-Wall $false ($sign * ($halfWidth - $halfWall)) (-$halfDepth) $halfDepth 8
+    Add-Wall $true ($sign * ($halfDepth - $halfWall)) (-$halfWidth) $halfWidth 13.0
+    Add-Wall $false ($sign * ($halfWidth - $halfWall)) (-$halfDepth) $halfDepth 13.0
 }
 
 # Consecutive rooms form a single route. Negative Z is north.
@@ -72,7 +73,8 @@ $rooms = @(for ($row = 0; $row -lt 4; ++$row) {
             Z = 108 - 72 * $row
             HalfWidth = $random.Next(29, 33)
             HalfDepth = $random.Next(25, 29)
-            Height = $random.Next(10, 13) / 2
+            # Consume the original height draw to preserve seeded room and barrel positions.
+            Height = $( $null = $random.Next(10, 13); 10.0 )
             Doors = @()
         }
     }
@@ -91,6 +93,7 @@ for ($i = 1; $i -lt $rooms.Count; ++$i) {
         foreach ($sign in @(-1, 1)) {
             Add-Wall $true ($from.Z + $sign * ($halfDoor + $halfWall)) $start $end $corridorWallHeight
         }
+        $corridors.Add([pscustomobject]@{ AlongX = $true; X = ($start + $end) / 2; Z = $from.Z; Length = $end - $start; Index = $i })
         $laneMarks.Add([ordered]@{ x = ($start + $end) / 2; z = $from.Z })
     }
     else {
@@ -101,6 +104,7 @@ for ($i = 1; $i -lt $rooms.Count; ++$i) {
         foreach ($sign in @(-1, 1)) {
             Add-Wall $false ($from.X + $sign * ($halfDoor + $halfWall)) $start $end $corridorWallHeight
         }
+        $corridors.Add([pscustomobject]@{ AlongX = $false; X = $from.X; Z = ($start + $end) / 2; Length = $end - $start; Index = $i })
         $laneMarks.Add([ordered]@{ x = $from.X; z = ($start + $end) / 2 })
     }
 }
@@ -108,13 +112,16 @@ for ($i = 1; $i -lt $rooms.Count; ++$i) {
 foreach ($room in $rooms) {
     Add-RoomSide $true ($room.Z - $room.HalfDepth) $room.X $room.HalfWidth ($room.Doors -contains 'North') $room.Height
     Add-RoomSide $true ($room.Z + $room.HalfDepth) $room.X $room.HalfWidth ($room.Doors -contains 'South') $room.Height
-    Add-RoomSide $false ($room.X - $room.HalfWidth) $room.Z $room.HalfDepth ($room.Doors -contains 'West') ($room.Height - 0.5)
-    Add-RoomSide $false ($room.X + $room.HalfWidth) $room.Z $room.HalfDepth ($room.Doors -contains 'East') ($room.Height - 0.5)
+    Add-RoomSide $false ($room.X - $room.HalfWidth) $room.Z $room.HalfDepth ($room.Doors -contains 'West') $room.Height
+    Add-RoomSide $false ($room.X + $room.HalfWidth) $room.Z $room.HalfDepth ($room.Doors -contains 'East') $room.Height
 }
 
 $startRoom = $rooms[0]
 $goalRoom = $rooms[-1]
 $enemyTypes = @('red', 'heavy', 'hover')
+# The four largest non-start rooms receive a second, opposite-corner spawn.
+$largeRooms = @(1..($rooms.Count - 1) | Sort-Object @{ Expression = { $rooms[$_].HalfWidth * $rooms[$_].HalfDepth }; Descending = $true }, @{ Expression = { $_ } } | Select-Object -First 4)
+$enemyIndex = 0
 $enemies = @(for ($i = 1; $i -lt $rooms.Count; ++$i) {
     $room = $rooms[$i]
     $patrol = @(
@@ -123,22 +130,50 @@ $enemies = @(for ($i = 1; $i -lt $rooms.Count; ++$i) {
         [ordered]@{ x = $room.X + 10; z = $room.Z - 8 }
         [ordered]@{ x = $room.X - 10; z = $room.Z - 8 }
     )
-    $entry = $patrol[($i - 1) % $patrol.Count]
-    $next = $patrol[$i % $patrol.Count]
-    $yaw = [Math]::Atan2(($entry.x - $next.x), ($entry.z - $next.z)) * 180 / [Math]::PI
-    $enemy = [ordered]@{
-        x = $entry.x; z = $entry.z; yaw = $yaw; type = $enemyTypes[($i - 1) % $enemyTypes.Count]; patrol = $patrol
+    $count = if ($largeRooms -contains $i) { 2 } else { 1 }
+    for ($slot = 0; $slot -lt $count; ++$slot) {
+        $entryIndex = (($i - 1) + 2 * $slot) % $patrol.Count
+        $entry = $patrol[$entryIndex]
+        $next = $patrol[($entryIndex + 1) % $patrol.Count]
+        $yaw = [Math]::Atan2(($entry.x - $next.x), ($entry.z - $next.z)) * 180 / [Math]::PI
+        $enemy = [ordered]@{
+            x = $entry.x; z = $entry.z; yaw = $yaw; type = $enemyTypes[$enemyIndex % $enemyTypes.Count]; patrol = $patrol
+        }
+        if ($enemy.type -eq 'hover') {
+            $enemy['patrolSpline'] = [ordered]@{ enabled = $true; closed = $true; tension = 0; samples = 8 }
+        }
+        $enemy
+        ++$enemyIndex
     }
-    if ($enemy.type -eq 'hover') {
-        $enemy['patrolSpline'] = [ordered]@{ enabled = $true; closed = $true; tension = 0; samples = 8 }
-    }
-    $enemy
 })
 
+# Patrol the three longest corridors; inset every corner from the wall faces.
+$longCorridors = @($corridors | Sort-Object @{ Expression = { $_.Length }; Descending = $true }, Index | Select-Object -First 3)
+$corridorTypes = @('red', 'heavy', 'red')
+for ($i = 0; $i -lt $longCorridors.Count; ++$i) {
+    $corridor = $longCorridors[$i]
+    $reach = $corridor.Length / 2 - 3
+    $dx = if ($corridor.AlongX) { $reach } else { 2 }
+    $dz = if ($corridor.AlongX) { 2 } else { $reach }
+    $patrol = @(
+        [ordered]@{ x = $corridor.X - $dx; z = $corridor.Z + $dz }
+        [ordered]@{ x = $corridor.X + $dx; z = $corridor.Z + $dz }
+        [ordered]@{ x = $corridor.X + $dx; z = $corridor.Z - $dz }
+        [ordered]@{ x = $corridor.X - $dx; z = $corridor.Z - $dz }
+    )
+    $entry = $patrol[0]
+    $next = $patrol[1]
+    $yaw = [Math]::Atan2(($entry.x - $next.x), ($entry.z - $next.z)) * 180 / [Math]::PI
+    $enemies += [ordered]@{
+        x = $entry.x; z = $entry.z; yaw = $yaw; type = $corridorTypes[$i]; patrol = $patrol
+    }
+}
+
 # Keep props outside the patrol loops and away from the door approaches.
+# Keep the full ramp footprint at least 8 m from each inner wall face.
 $ramps = @(foreach ($i in @(2, 5, 8)) {
     $room = $rooms[$i]
-    [ordered]@{ x = $room.X + 21; z = $room.Z - 14; width = 6; length = 12; height = 2.5 }
+    [ordered]@{ x = $room.X + 16; z = $room.Z - 9; width = 6; length = 12; height = 2.5 }
 })
 $barrels = @(for ($i = 1; $i -lt $rooms.Count; ++$i) {
     $room = $rooms[$i]

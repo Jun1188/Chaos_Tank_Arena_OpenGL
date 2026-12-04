@@ -33,6 +33,8 @@
 #include "render/ScorchDecals.h" // [render:scorch]
 #include "render/PropDebris.h" // [render:props]
 #include "tmpBoxing/PreviewRenderer.h"
+#include "tmpBoxing/AssetPath.h"
+#include "game/SoundBank.h" // [game:audio] CC0 effects on XAudio2
 
 namespace
 {
@@ -41,6 +43,12 @@ struct SmogCursor
     glm::vec3 lastPos{0.0f};
     float travelled{0.0f};
     int puffs{0};
+    bool seen{false};
+};
+
+struct DeathSmogDebt
+{
+    float pending{0.0f};
     bool seen{false};
 };
 
@@ -60,6 +68,8 @@ struct RuntimeState
     game::PreviewFrame latestFrame{};
     game::PresentedView presentedView{};
     std::unordered_map<std::uint32_t, SmogCursor> smogCursors{}; // [game:smog] per-projectile trail cursor
+    std::unordered_map<std::uint32_t, DeathSmogDebt> deathSmogDebt{}; // [game:smog] per dying enemy
+    game::SoundBank sound{}; // [game:audio]
 
     glm::vec3 quarterAnchorPos{0.0f, 0.0f, 10.0f};
     float aimYaw{0.0f};
@@ -120,6 +130,7 @@ struct RuntimeState
         bloom.Shutdown(); // [render:bloom]
         vignette.Shutdown(); // [render:vignette]
         scorch.Shutdown(); // [render:scorch]
+        sound.shutdown(); // [game:audio]
     }
 };
 
@@ -370,6 +381,50 @@ void emitSmogTrails(RuntimeState& runtime)
     std::erase_if(runtime.smogCursors, [](const auto& entry) { return !entry.second.seen; });
 }
 
+// [game:smog] Dying enemy: a thick column of smoke that peaks while the wreck is still drawn and
+// thins out after it is hidden, so the tank never pops out of view.
+void emitDeathSmog(RuntimeState& runtime, float frameDt)
+{
+    auto& particles = runtime.particleFx.System();
+    static std::minstd_rand rng{0xD3A7u};
+    const auto rand01 = [] { return std::uniform_real_distribution<float>{0.0f, 1.0f}(rng); };
+    constexpr float kSmogSeconds = 2.4f;
+    for (auto& [id, debt] : runtime.deathSmogDebt)
+        debt.seen = false;
+    for (const auto& smog : runtime.latestFrame.deathSmogs)
+    {
+        auto& debt = runtime.deathSmogDebt[smog.id];
+        debt.seen = true;
+        const float rate = smog.age < 0.3f ? 150.0f : 55.0f * std::max(0.0f, 1.0f - smog.age / kSmogSeconds);
+        debt.pending += rate * frameDt;
+        int count = std::min(static_cast<int>(debt.pending), 14);
+        debt.pending -= static_cast<float>(count);
+        for (int i = 0; i < count; ++i)
+        {
+            const float a = rand01() * 6.2831853f;
+            const float r = 1.6f * std::sqrt(rand01());
+            const glm::vec3 out{std::cos(a), 0.0f, std::sin(a)};
+            render::Particle p{};
+            p.position = smog.position + out * r + glm::vec3{0.0f, 0.2f + 1.6f * rand01(), 0.0f};
+            p.velocity = out * (0.4f + 0.8f * rand01()) + glm::vec3{0.0f, 0.9f + 1.4f * rand01(), 0.0f};
+            const float gray = 0.30f + 0.18f * rand01();
+            p.colorStart = {gray, gray, gray * 1.03f, 0.78f};
+            p.colorEnd = {gray * 0.8f, gray * 0.8f, gray * 0.8f, 0.0f};
+            p.sizeStart = 1.1f + 0.6f * rand01();
+            p.sizeEnd = 4.2f + 1.4f * rand01();
+            p.maxLife = 2.2f + 1.0f * rand01();
+            p.gravity = -0.5f;
+            p.drag = 1.2f;
+            p.rotation = rand01() * 6.2831853f;
+            p.rotationSpeed = (rand01() - 0.5f) * 0.6f;
+            p.blend = render::ParticleBlend::Alpha;
+            p.shape = (i % 3 == 0) ? render::ParticleShape::Dust : render::ParticleShape::Smoke;
+            particles.Emit(p);
+        }
+    }
+    std::erase_if(runtime.deathSmogDebt, [](const auto& entry) { return !entry.second.seen; });
+}
+
 // Fixed ticks own burst creation. Drawing another camera only reads the resulting pools.
 void updateFrameEffects(float rawDt)
 {
@@ -381,6 +436,9 @@ void updateFrameEffects(float rawDt)
     runtime.propDebris.Update(scaledDt, [&scene = runtime.scene](const glm::vec3& p) { return scene.groundHeightAt(p); }); // [render:props]
     runtime.cameraShake.advance(rawDt);
     runtime.lensKickTime += rawDt;
+    // [game:audio] Sound cues from the fixed ticks, heard from the player's position.
+    for (const game::SoundCue& soundCue : runtime.scene.consumeSoundCues())
+        runtime.sound.play(soundCue, runtime.latestFrame.playerPos);
     for (const auto& event : runtime.scene.consumeEffects())
     {
         render::FxKind kind = render::FxKind::ImpactSpark;
@@ -464,6 +522,7 @@ void updateFrameEffects(float rawDt)
     }
     // [game:smog] Per-kind fog smoke trails replace render's timed shell smoke (same particle pool).
     emitSmogTrails(runtime);
+    emitDeathSmog(runtime, scaledDt);
     GLFWwindow* window = glfwGetCurrentContext();
     const bool debugDown = runtime.latestFrame.matchOutcome == shared::MatchOutcome::Playing
         && window && glfwGetKey(window, GLFW_KEY_F11) == GLFW_PRESS;
@@ -665,6 +724,7 @@ void Application::OnInit()
     g_Runtime.bloom.Init(static_cast<int>(m_ScreenSize.x), static_cast<int>(m_ScreenSize.y)); // [render:bloom]
     g_Runtime.vignette.Init(); // [render:vignette]
     g_Runtime.scorch.Init(); // [render:scorch]
+    g_Runtime.sound.init([](std::string_view path) { return tmpBoxing::resolveRepoPath(path); }); // [game:audio]
     g_Runtime.input.reset();
     g_Runtime.timeManager.reset();
     g_Runtime.scene.reset(shared::MatchOutcome::Title);
