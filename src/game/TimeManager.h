@@ -5,6 +5,9 @@
 namespace game
 {
 inline constexpr float kFixedDt = 1.0f / 120.0f;
+// At most this many fixed ticks per rendered frame (50 ms of game time). After a hitch the rest of the
+// backlog is dropped instead of simulated, so one slow frame cannot snowball into the next ones.
+inline constexpr int kMaxStepsPerFrame = 6;
 
 struct TickCommand
 {
@@ -99,6 +102,7 @@ public:
 
 private:
     float accumulator_{0.0f};
+    int stepsThisFrame_{0};
     float scale_{1.0f};
 };
 } // namespace game

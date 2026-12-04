@@ -106,6 +106,7 @@ struct RuntimeState
     int frameTicks{0};
 
     std::string lastWindowTitle{};
+    float titleRefreshTimer{1.0f}; // seconds since the title was last rebuilt (starts due)
 
     void shutdown()
     {
@@ -918,6 +919,12 @@ void Application::Update()
         presentArenaCamera(m_Cameras[0], renderAlpha, clampedRawDt);
     serviceLiveEditor(deltaTime * 1000.0f);
 
+    // Rebuilding the title (std::format) and SetWindowText cost a little every frame, and zoom FOV/time
+    // scale change every frame while aiming, so the title refreshes at most 4 times per second.
+    g_Runtime.titleRefreshTimer += clampedRawDt;
+    if (g_Runtime.titleRefreshTimer < 0.25f)
+        return;
+    g_Runtime.titleRefreshTimer = 0.0f;
     const auto& ts = g_Runtime.latestFrame.trickshot;
     const std::string_view outcomeLabel =
         (g_Runtime.latestFrame.matchOutcome == shared::MatchOutcome::Victory) ? "VICTORY"

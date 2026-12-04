@@ -1,4 +1,5 @@
 ﻿#include "game/TrickshotController.h"
+#include "game/CombatLog.h"
 
 #include <algorithm>
 #include <cmath>
@@ -87,9 +88,9 @@ void TrickshotController::select(const ZoomPick& result)
     const bool tankHit = part == PartKind::Body || part == PartKind::Turret || part == PartKind::Barrel;
     selectedTargetId_ = tankHit ? result.contact.entityId : kInvalidEntityId;
     if (selectedTargetId_ != kInvalidEntityId)
-        std::println("[CP02] Focus selected | Target ID={}", selectedTargetId_);
+        GAME_COMBAT_LOG("[CP02] Focus selected | Target ID={}", selectedTargetId_);
     else if (part == PartKind::Wall)
-        std::println("[CP02] Focus blocked by wall");
+        GAME_COMBAT_LOG("[CP02] Focus blocked by wall");
 }
 
 glm::vec3 TrickshotController::selectedAnchor(const shared::TankPose& pose) const
@@ -136,7 +137,7 @@ void TrickshotController::beginZoom(ZoomTriggerSource source, const glm::vec3& i
     aimYawOffset_ = 0.0f;
     aimPitchOffset_ = 0.0f;
 
-    std::println(
+    GAME_COMBAT_LOG(
         "[CP02] Zoom ENTER ({}) | Target={} | TimeScale={:.2f}x",
         source == ZoomTriggerSource::RightMouse ? "RMB" : "LMB-Hold",
         selectedTargetId_,
@@ -147,7 +148,7 @@ void TrickshotController::endZoom(const char* reason, bool isAirborne)
 {
     if (isZoomActive())
     {
-        std::println(
+        GAME_COMBAT_LOG(
             "[CP02] Zoom EXIT ({}) | TimeScale={:.2f}x",
             reason,
             nonFocusTimeScale(isAirborne));

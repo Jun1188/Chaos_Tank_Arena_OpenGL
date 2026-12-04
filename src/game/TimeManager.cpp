@@ -235,6 +235,7 @@ void TimeManager::reset()
 {
     accumulator_ = 0.0f;
     scale_ = 1.0f;
+    stepsThisFrame_ = 0;
 }
 
 void TimeManager::beginFrame(float rawDeltaSeconds, float timeScale)
@@ -242,13 +243,21 @@ void TimeManager::beginFrame(float rawDeltaSeconds, float timeScale)
     const float clampedDt = std::clamp(rawDeltaSeconds, 0.0f, kMaxFrameDeltaSeconds);
     scale_ = std::max(0.0f, timeScale);
     accumulator_ += clampedDt * scale_;
+    stepsThisFrame_ = 0;
 }
 
 bool TimeManager::consumeStep()
 {
     if (accumulator_ + kStepEpsilon < kFixedDt)
         return false;
+    if (stepsThisFrame_ >= kMaxStepsPerFrame)
+    {
+        // Keep only the sub-tick remainder so interpolation (alpha) stays continuous.
+        accumulator_ = std::fmod(accumulator_, kFixedDt);
+        return false;
+    }
 
+    ++stepsThisFrame_;
     accumulator_ = std::max(0.0f, accumulator_ - kFixedDt);
     return true;
 }

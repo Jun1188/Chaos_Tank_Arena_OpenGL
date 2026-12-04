@@ -30,5 +30,6 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)TankEntity.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)TimeManager.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)TrickshotController.h" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)CombatLog.h" />
   </ItemGroup>
 </Project>

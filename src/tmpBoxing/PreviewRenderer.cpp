@@ -581,7 +581,8 @@ bool PreviewRenderer::init()
     glGenBuffers(1, &lineVbo_);
     glBindVertexArray(lineVao_);
     glBindBuffer(GL_ARRAY_BUFFER, lineVbo_);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(glm::vec3) * 2, nullptr, GL_DYNAMIC_DRAW);
+    lineCapacity_ = 512;
+    glBufferData(GL_ARRAY_BUFFER, sizeof(glm::vec3) * lineCapacity_, nullptr, GL_DYNAMIC_DRAW);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3), nullptr);
     glDisableVertexAttribArray(1);
@@ -1199,15 +1200,42 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
         if (basicUniforms_.model >= 0)
             glUniformMatrix4fv(basicUniforms_.model, 1, GL_FALSE, glm::value_ptr(identity));
 
+        // One upload for every line, then one draw per color run (was one upload + one draw per line).
+        const auto& lines = frame.lines;
+        lineOrder_.resize(lines.size());
+        for (std::size_t i = 0; i < lines.size(); ++i)
+            lineOrder_[i] = i;
+        const auto colorLess = [](const glm::vec3& a, const glm::vec3& b) {
+            return a.x != b.x ? a.x < b.x : (a.y != b.y ? a.y < b.y : a.z < b.z);
+        };
+        std::stable_sort(lineOrder_.begin(), lineOrder_.end(),
+            [&](std::size_t a, std::size_t b) { return colorLess(lines[a].color, lines[b].color); });
+        linePoints_.clear();
+        linePoints_.reserve(lines.size() * 2);
+        for (const std::size_t i : lineOrder_)
+        {
+            linePoints_.push_back(lines[i].a);
+            linePoints_.push_back(lines[i].b);
+        }
+
         glBindVertexArray(lineVao_);
         glBindBuffer(GL_ARRAY_BUFFER, lineVbo_);
-        for (const game::PreviewLineItem& line : frame.lines)
+        if (linePoints_.size() > lineCapacity_)
+            lineCapacity_ = std::max(linePoints_.size(), lineCapacity_ * 2);
+        // Orphan the buffer each frame so the driver never waits on last frame's draw.
+        glBufferData(GL_ARRAY_BUFFER, sizeof(glm::vec3) * lineCapacity_, nullptr, GL_DYNAMIC_DRAW);
+        glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(glm::vec3) * linePoints_.size(), linePoints_.data());
+        std::size_t runStart = 0;
+        while (runStart < lineOrder_.size())
         {
-            const glm::vec3 pts[2]{line.a, line.b};
+            const glm::vec3 color = lines[lineOrder_[runStart]].color;
+            std::size_t runEnd = runStart + 1;
+            while (runEnd < lineOrder_.size() && lines[lineOrder_[runEnd]].color == color)
+                ++runEnd;
             if (basicUniforms_.color >= 0)
-                glUniform3fv(basicUniforms_.color, 1, glm::value_ptr(line.color));
-            glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(pts), pts);
-            glDrawArrays(GL_LINES, 0, 2);
+                glUniform3fv(basicUniforms_.color, 1, glm::value_ptr(color));
+            glDrawArrays(GL_LINES, static_cast<GLint>(runStart * 2), static_cast<GLsizei>((runEnd - runStart) * 2));
+            runStart = runEnd;
         }
         glBindVertexArray(0);
     }

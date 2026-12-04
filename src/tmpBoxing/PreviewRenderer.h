@@ -201,6 +201,9 @@ private:
     const render::PropDebris* propDebris_{};
     unsigned int lineVao_{0};
     unsigned int lineVbo_{0};
+    std::size_t lineCapacity_{0};          // vertices the line VBO can hold before it is regrown
+    std::vector<std::size_t> lineOrder_{}; // per-frame scratch: line indices grouped by color
+    std::vector<glm::vec3> linePoints_{};  // per-frame scratch: grouped endpoints, uploaded once
     bool initialized_{false};
 };
 } // namespace tmpBoxing

@@ -3,6 +3,7 @@
 #include "game/EnemyBt.h"
 #include "game/LiveTuning.h"
 #include "game/ArenaMap.h"
+#include "game/CombatLog.h"
 
 #include <algorithm>
 #include <cmath>
@@ -608,7 +609,7 @@ void ArenaScene::firePlayerCannon(bool ignoreCooldown)
         queueShot(player_, spawned, mega ? 1.9f : 1.0f);
         player_.applyFireRecoil(spawned.velocity);
         explosionBursts_.push_back({spawned.pos, 0.0f, 0.18f});
-        std::println(
+        GAME_COMBAT_LOG(
             "[CP02] Fire | Owner={} Origin=({:.2f}, {:.2f}, {:.2f}) Vel=({:.2f}, {:.2f}, {:.2f})",
             spawned.ownerId,
             spawned.pos.x,
@@ -825,7 +826,7 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
             if (!player_.isInRecoilHop())
             {
                 trickshot_.toggleMildAirborneSlow();
-                std::println("[CP02] Airborne Mild Slow Toggle (Space) | TimeScale={:.2f}x", trickshot_.timeScale());
+                GAME_COMBAT_LOG("[CP02] Airborne Mild Slow Toggle (Space) | TimeScale={:.2f}x", trickshot_.timeScale());
             }
         }
         else if (cmd.enhancedJumpRequested && dashGauge_ >= 1.0f)
@@ -846,7 +847,7 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
             effects_.push_back({shared::FXKind::Takeoff, launchOrigin, glm::normalize(player_.velocity()),
                 intensity, player_.id()});
             trickshot_.onTakeoff(true);
-            std::println("[CP02] Explosion Jump (Space) | Airborne Mild Slow={:.2f}x", trickshot_.timeScale());
+            GAME_COMBAT_LOG("[CP02] Explosion Jump (Space) | Airborne Mild Slow={:.2f}x", trickshot_.timeScale());
         }
     }
 
@@ -1616,7 +1617,7 @@ void ArenaScene::stepProjectiles(float dt)
             proj.pendingRemoval = true;
             barricade_.applyHitImpulse(contact.point, proj.velocity);
             explosionBursts_.push_back({contact.point, 0.0f, 0.30f});
-            std::println(
+            GAME_COMBAT_LOG(
                 "[CP02] Prop Hit! Barricade(ID={}) Contact=({:.2f}, {:.2f}, {:.2f})",
                 barricade_.id,
                 contact.point.x,
@@ -1644,7 +1645,7 @@ void ArenaScene::stepProjectiles(float dt)
                     contact.normal,
                     proj.damage});
 
-                std::println(
+                GAME_COMBAT_LOG(
                     "[CP05] Hit! Enemy(ID={}) Part={} HP={}/{} Contact=({:.2f}, {:.2f}, {:.2f}) TotalHits={}",
                     hitEnemy->id,
                     partName(contact.part),
@@ -1667,7 +1668,7 @@ void ArenaScene::stepProjectiles(float dt)
                     contact.normal,
                     proj.damage});
 
-                std::println(
+                GAME_COMBAT_LOG(
                     "[CP05] Player Hit! Part={} HP={}/{} Contact=({:.2f}, {:.2f}, {:.2f})",
                     partName(contact.part),
                     player_.hp(),
@@ -1681,7 +1682,7 @@ void ArenaScene::stepProjectiles(float dt)
         {
             proj.pos = contact.hit ? contact.point : nextPos;
             proj.pendingRemoval = true;
-            std::println(
+            GAME_COMBAT_LOG(
                 "[CP01] Miss/Expire ({}) | EndPos=({:.2f}, {:.2f}, {:.2f}) | TotalHits={}",
                 contact.hit ? "Terrain" : "Lifetime",
                 proj.pos.x,
