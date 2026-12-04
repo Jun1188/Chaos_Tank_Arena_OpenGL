@@ -92,6 +92,16 @@ void Enemy::init(
     id = enemyId;
     tank.reset(enemyId, groundPos, bodyYawRad, spec());
     patrolWaypoints = std::move(waypoints);
+    if (patrolWaypoints.empty())
+    {
+        // Default beat when the map gives no route: a small loop ahead of the spawn, repeated forever.
+        const glm::vec3 fwd{-std::sin(bodyYawRad), 0.0f, -std::cos(bodyYawRad)};
+        const glm::vec3 right{-fwd.z, 0.0f, fwd.x};
+        constexpr float kLoopHalf = 5.0f;
+        const glm::vec3 center = glm::vec3{groundPos.x, 0.0f, groundPos.z} + fwd * kLoopHalf;
+        patrolWaypoints = {center - fwd * kLoopHalf - right * kLoopHalf, center + fwd * kLoopHalf - right * kLoopHalf,
+            center + fwd * kLoopHalf + right * kLoopHalf, center - fwd * kLoopHalf + right * kLoopHalf};
+    }
     patrolIndex = 0;
     lastKnownPlayerPos = glm::vec3{0.0f};
     memoryRemainingSec = 0.0f;
@@ -116,6 +126,14 @@ EnemyBrainCommand Enemy::tickBrain(float dt, const EnemyBrainContext& ctx)
     strafePhase += dt * tree.globals.strafeRate * profile.strafeRateScale;
     if (memoryRemainingSec > 0.0f)
         memoryRemainingSec = std::max(0.0f, memoryRemainingSec - dt);
+    // Getting shot alerts the enemy: it learns where the player is even without seeing it.
+    if (ctx.playerAlive && hitFlashRemaining > 0.15f)
+    {
+        lastKnownPlayerPos = ctx.playerPos;
+        hasLastKnownPlayerPos = true;
+        memoryRemainingSec = std::max(memoryRemainingSec, 4.0f);
+    }
+    const bool alerted = hasLastKnownPlayerPos && memoryRemainingSec > 0.0f;
 
     const bool tiltedHard = pose.bodyOBB.axes[1].y < tree.globals.recoverUpYMin;
     if (tank.isAirborne() || tank.isRollingFromContact() || tiltedHard)
@@ -154,8 +172,25 @@ EnemyBrainCommand Enemy::tickBrain(float dt, const EnemyBrainContext& ctx)
             return ctx.playerAlive;
         if (n.key == "target_visible")
         {
-            if (!ctx.playerAlive || glm::distance(tank.position(), ctx.playerPos) > n.param("range", 58.0f))
+            // Vision: range + view cone around the turret (eye) direction + line of sight (walls block).
+            // Once alerted the cone opens to `alert_fov_deg` so a strafing player is not lost at once.
+            if (!ctx.playerAlive)
                 return false;
+            const glm::vec3 toPlayer{ctx.playerPos.x - tank.position().x, 0.0f, ctx.playerPos.z - tank.position().z};
+            const float distance = glm::length(toPlayer);
+            const float range = n.param("range", 30.0f) * (alerted ? n.param("alert_range_scale", 1.35f) : 1.0f);
+            if (distance > range)
+                return false;
+            if (distance > n.param("near_sense", 3.5f))
+            {
+                glm::vec3 eyeFwd{pose.muzzleForward.x, 0.0f, pose.muzzleForward.z};
+                const float eyeLen = glm::length(eyeFwd);
+                eyeFwd = eyeLen > 1e-4f ? eyeFwd / eyeLen : tank.interpolatedForwardXZ(1.0f);
+                const float fovDeg = alerted ? n.param("alert_fov_deg", 200.0f) : n.param("fov_deg", 90.0f);
+                const float cosHalf = std::cos(glm::radians(std::clamp(fovDeg, 1.0f, 360.0f) * 0.5f));
+                if (glm::dot(eyeFwd, toPlayer / distance) < cosHalf)
+                    return false;
+            }
             const glm::vec3 eyePos = pose.turretOBB.center + glm::vec3{0.0f, 0.35f, 0.0f};
             const SegmentHit los = Physics::traceSegment(eyePos, ctx.playerPos + glm::vec3{0.0f, 0.85f, 0.0f}, ctx.colliders, id);
             if (los.hit && !(ctx.playerId != kInvalidEntityId && los.entityId == ctx.playerId))
@@ -178,7 +213,8 @@ EnemyBrainCommand Enemy::tickBrain(float dt, const EnemyBrainContext& ctx)
         if (n.key == "hazard_shot")
         {
             // Detonate an explosive drum near the player when a clean line of fire exists.
-            if (!ctx.playerAlive)
+            // Only an alerted enemy knows where the player is (no wall-hack via the drum shot).
+            if (!ctx.playerAlive || !alerted)
                 return false;
             for (const auto& [drumId, drumBox] : ctx.activeDrums)
             {
