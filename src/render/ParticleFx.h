@@ -25,7 +25,9 @@ namespace render
 		void Shutdown();
 		void Reset();
 
-		// main.cpp: call right after buildFrame(), before clearFrameHits() (reads frameHits).
+		// Unused at runtime: main.cpp updateFrameEffects() drives System() directly (EmitBurst/AddBillboard
+		// from FXEvents), so Update/CollectShots and their tracking members are not called.
+		// Original contract: call right after buildFrame(), before clearFrameHits() (reads frameHits).
 		void Update(const game::ArenaScene& scene, const game::PreviewFrame& frame, float rawDeltaTime);
 		void Draw(const glm::mat4& view, const glm::mat4& projection);
 

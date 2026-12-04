@@ -100,3 +100,9 @@
 - 회전은 차체 로컬 고정축으로 정수 바퀴를 돈다. 예상 비행시간의 75% 안에 끝나므로 출발 자세로 돌아와 착지 정렬이 짧다. 회전 중에는 자유 회전 상한(`flip.maxSpin`), 감쇠, 하강 정렬을 건너뛴다. 벽타기 중에는 회전을 멈췄다가 이어서 돈다.
 - `PreviewFrame::playerComicLaunch`(회전 중 1, 비행 중 0.55)가 잔상을 켠다. 잔상 색은 블룸 임계값보다 밝은 HDR 주황(2.6, 1.75, 0.85)이다. 그래서 `render::Bloom` 설정을 바꾸지 않아도 회전 궤적이 빛난다. 조준 슬로우에서는 기존처럼 잔상이 꺼진다.
 - 잔상 농도: 기본은 기존의 45%로 낮췄다. 차체 가속도(평활화한 속도의 변화율)가 3~25 m/s²이면 최대 150%까지 진해진다. 빨리 올라가고(7/s) 천천히 빠진다(1.6/s). 코믹 비행 중에는 최대 농도를 쓴다.
+
+## 14. render 미사용 기능 정리 (2026-12-04, 재성 검토 필요)
+
+- 점검 결과: CameraController·Easing·ExternalRenderBackend·ParticleFx::Update/CollectShots 등은 호출처가 없다. TexturedModelDemo·Bloom 톤맵·그림자 토글은 디버그 키 전용이다.
+- 작성되지 않은 부분에는 API 주석만 달았다. `ExternalRenderBackend.h`에는 미구현 표시와 예상 인터페이스를, `ParticleFx.h`에는 Update/CollectShots가 런타임에 호출되지 않는다는 설명을 달았다.
+- 작성됐지만 쓰지 않던 기능 사용: `render::BloomSettings::strength`를 `main.cpp`에서 코믹 비행 중 기본값 +0.55까지 올리고(10/s), 끝나면 기본값으로 되돌린다(3/s). 공용 진입점 변경이므로 PR에서 재성 검토를 받는다.

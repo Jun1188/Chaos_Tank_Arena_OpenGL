@@ -617,6 +617,15 @@ void Application::Update()
 
     g_Runtime.latestFrame = g_Runtime.scene.buildFrame(renderAlpha);
     g_Runtime.previewRenderer.recordPlayerMotion(g_Runtime.latestFrame, clampedRawDt);
+    {
+        // [game:comic-bloom] Uses render::BloomSettings::strength: stronger bloom while the player flies a
+        // comic knockback (the HDR spin trail glows), eased back to the default strength afterward.
+        static const float kBaseBloomStrength = render::BloomSettings{}.strength;
+        float& bloomStrength = g_Runtime.bloom.Settings().strength;
+        const float bloomTarget = kBaseBloomStrength + 0.55f * g_Runtime.latestFrame.playerComicLaunch;
+        const float bloomRate = bloomTarget > bloomStrength ? 10.0f : 3.0f;
+        bloomStrength += (bloomTarget - bloomStrength) * (1.0f - std::exp(-bloomRate * clampedRawDt));
+    }
     updateFrameEffects(clampedRawDt);
     g_Runtime.scene.clearFrameHits();
 
