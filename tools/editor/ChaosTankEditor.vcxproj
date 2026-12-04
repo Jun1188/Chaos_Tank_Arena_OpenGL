@@ -59,6 +59,7 @@
     <ClCompile Include="src\EntitiesPanel.cpp" />
     <ClCompile Include="src\BtPanel.cpp" />
     <ClCompile Include="src\MapPanel.cpp" />
+    <ClCompile Include="src\BuildPanel.cpp" />
     <ClCompile Include="$(ImGuiDir)imgui.cpp" />
     <ClCompile Include="$(ImGuiDir)imgui_draw.cpp" />
     <ClCompile Include="$(ImGuiDir)imgui_tables.cpp" />
@@ -71,6 +72,7 @@
     <ClInclude Include="src\LiveClient.h" />
     <ClInclude Include="src\Panels.h" />
     <ClInclude Include="..\..\src\game\MiniJson.h" />
+    <ClInclude Include="..\..\src\game\LiveTuning.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

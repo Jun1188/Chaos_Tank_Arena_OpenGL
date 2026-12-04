@@ -8,7 +8,8 @@
 - **seq 증가:** 모든 파일은 정수 `seq`를 가진다. 읽는 쪽은 `seq`가 마지막으로 처리한 값보다 클 때만 반영한다.
 - **주기:** 게임은 `tuning.json`·`commands.json`의 수정 시각을 0.25초마다 확인한다. 게임은 `telemetry.json`을 0.25초마다 쓴다. 에디터는 0.25초마다 `telemetry.json`을 읽는다.
 - **게임이 기준:** 조정 가능한 변수 목록(이름·기본값·범위·설명)은 게임이 `telemetry.json`의 `param_defs`로 공개한다. 에디터는 이를 받아 슬라이더를 자동 생성한다. 에디터는 게임 코드를 모른다.
-- **UTF-8:** JSON은 BOM 없이 UTF-8로 쓰고, 읽을 때는 앞쪽 BOM을 허용한다.
+- **UTF-8:** JSON은 BOM 없이 UTF-8로 쓰고, 읽을 때는 앞쪽 BOM을 허용한다. Chaos 게임 프로젝트는 `/utf-8` 없이 컴파일되므로 `LiveLink.cpp`는 `#pragma execution_character_set("utf-8")`로 리터럴을 UTF-8로 만들고, 다른 소스에서 온 `log` 문자열은 ANSI(CP949)→UTF-8로 변환해 쓴다. 에디터도 받은 텔레메트리 문자열이 올바른 UTF-8이 아니면 ANSI로 해석해 복구한다(이전 게임 빌드 호환).
+- **seq 이어 쓰기:** 에디터는 시작할 때 기존 `tuning.json`·`commands.json`의 `seq`를 읽어 그 다음 값부터 쓴다. 게임은 시작할 때 기존 `commands.json`의 `seq`를 기준값으로 삼아, 이전 실행에서 남은 명령(예: 직전 인스턴스를 닫은 `quit_game`)을 다시 실행하지 않는다.
 
 ## 파일
 
@@ -25,7 +26,8 @@
     { "name": "camera.radius", "group": "Camera", "value": 12.0, "default": 12.0, "min": 6.0, "max": 20.0, "desc": "궤도 반경" }
   ],
   "curves": [
-    { "name": "flip.settle", "kind": "smoothstep", "duration": 0.85, "rate": 0.0, "max_rate": 6.0 }
+    { "name": "flip.settle", "kind": "smoothstep", "duration": 0.85, "rate": 0.0, "max_rate": 6.0,
+      "spline_supported": true, "spline": { "mode": "catmull", "points": [[0, 0], [0.4, 0.75], [1, 1]] } }
   ],
   "entities": [
     { "id": 1, "kind": "player", "pos": [0, 0, 30], "yaw": 0.0, "hp": 100, "alive": true, "state": "ground" }
@@ -39,6 +41,8 @@
 
 - `gpu_ms`는 `glQueryCounter(GL_TIMESTAMP)` 쌍으로 잰 패스별 GPU 시간이다. 측정하지 않은 패스는 키를 생략한다.
 - `curves.kind`: `linear`, `smoothstep`, `smootherstep`, `exp_decay`(rate=k, `1-exp(-k t)`), `cubic_out`, `spring`(rate=ω). 에디터는 이 정의로 곡선을 그려 미리 보여준다.
+- `curves.spline_supported`: 게임이 이 곡선의 진행률을 시간 보간 스플라인으로 바꿀 수 있으면 `true`(현재 `flip.align`, `flip.settle`). rate 기반 필터(`exp_decay` 곡선)는 `false`다.
+- `curves.spline`(선택): 적용 중인 스플라인. 없으면 기본 곡선(`kind`)을 쓴다. 형식은 아래 `tuning.json`의 `curves`와 같다.
 - `entities.state`: `ground` · `air` · `flipped` · `recovering` · `dead` 중 하나.
 - 소품(`kind`: `drum` · `barricade`)도 `entities`에 포함된다. drum의 `state`에는 `primed`가 추가된다.
 - `selected`: 게임이 현재 선택한 개체 id(없으면 0). `spawn_entity`로 만든 개체는 자동 선택된다.
@@ -52,6 +56,19 @@
 
 - 게임은 알고 있는 이름만 적용하고 `[min, max]`로 자른다. 모르는 이름은 `log`에 한 번 남기고 무시한다.
 - 곡선 조정은 `<curve>.duration`, `<curve>.rate`, `<curve>.max_rate`, `<curve>.kind` 이름으로 보낸다.
+- 시간 보간 스플라인은 선택 키 `curves`로 보낸다. 에디터는 매번 지금까지 보낸 모든 곡선을 함께 쓴다.
+
+```json
+{ "protocol": 1, "seq": 18, "params": { "flip.settle.duration": 1.0 },
+  "curves": {
+    "flip.settle": { "mode": "monotone", "points": [[0, 0], [0.3, 0.6], [0.7, 1.08], [1, 1]] },
+    "flip.align": { "mode": "catmull", "points": [] }
+  } }
+```
+
+- `points`: `[u, y]` 쌍. `u`는 정규화 시간(경과/지속시간, 0~1), `y`는 진행률. 첫 점 `(0, 0)`과 끝 점 `(1, 1)`은 게임이 고정하고, 사이 점은 `u`로 정렬해 최대 16개(양 끝 포함)까지 쓴다. `y`는 [-1, 2]로 자른다(오버슈트 허용).
+- `mode`: `catmull`(Catmull-Rom 접선 3차 Hermite) 또는 `monotone`(조화 평균 접선, 구간 사이 오버슈트 없음). 게임과 에디터는 같은 구현(`src/game/LiveTuning.h`의 `game::EaseSpline`)을 쓴다.
+- `points`가 비었거나 형식이 틀리면 그 곡선의 스플라인을 지우고 기본 곡선으로 돌아간다. `spline_supported`가 아닌 곡선 이름은 무시한다. `reset_params`도 스플라인을 지운다.
 
 ### `live/commands.json` (에디터 → 게임)
 
@@ -71,7 +88,8 @@
 | `remove_entity` | `id` | 개체 제거 |
 | `reload_bt` | – | `assets/ai/enemy_bt.json` 다시 읽기 |
 | `reload_map` | – | `assets/maps/arena.json` 다시 읽기(지원하는 게임만) |
-| `reset_params` | – | 모든 조정값을 기본값으로 |
+| `reset_params` | – | 모든 조정값(스플라인 포함)을 기본값으로 |
+| `quit_game` | – | 게임 창을 정상 종료(창에 `WM_CLOSE` → 메인 루프 종료). 에디터의 "아레나 재컴파일"이 빌드 전에 보낸다 |
 
 ### `assets/ai/<name>_bt.json` (BT 정의, Git 추적)
 
@@ -111,6 +129,25 @@
 ### 맵 (`assets/maps/arena.json`)
 
 기존 맵 에디터와 같은 스키마를 쓴다. 에디터의 맵 패널은 평면도에서 벽·경사로·적·나무통·시작점을 배치하고 같은 파일에 저장한다. 게임이 `reload_map`을 지원하지 않으면 다음 빌드에 반영된다.
+
+#### 순찰 경로 스플라인 (`enemies[].patrolSpline`, 선택)
+
+```json
+{ "x": -14.62, "z": 8.12, "yaw": 180, "type": "red",
+  "patrol": [ { "x": -17.88, "z": 11.38 }, { "x": -3.25, "z": 13 }, { "x": -8, "z": 20 } ],
+  "patrolSpline": { "enabled": true, "closed": true, "tension": 0.0, "samples": 8 } }
+```
+
+| 키 | 기본값 | 범위 | 의미 |
+|---|---|---|---|
+| `enabled` | `false` | bool | `true`면 웨이포인트를 지나는 곡선을 따라 순찰 |
+| `closed` | `true` | bool | `true`: 마지막 점에서 첫 점으로 이어지는 루프, `false`: 경로 왕복 |
+| `tension` | `0` | 0~1 | 카디널 스플라인 장력. 접선 = (1-tension)/2 × (다음 점 - 이전 점). 0 = Catmull-Rom, 1 = 직선 |
+| `samples` | `8` | 정수 2~32 | 구간당 샘플 수 |
+
+- 키가 없으면 기존처럼 웨이포인트를 순서대로 돌며, 기존 맵 파일은 그대로 유효하다.
+- 게임(`MapData::samplePatrolSpline`)은 곡선을 샘플링해 적이 따라갈 경로 점 목록을 만든다. 점은 맵 범위로 자른다. 열린 경로는 앞으로 갔다가 되돌아오는 순서로 만든다. 적 `patrol` 동작은 도착 반경(`arrive_dist`) 안의 점을 모두 건너뛰므로 촘촘한 곡선에서도 멈추지 않는다.
+- `tools/Generate-ArenaMap.ps1`도 같은 범위로 검증해 빌드 내장 맵(`arena_map::Enemy`의 `spline*` 필드)에 넣는다.
 
 Chaos 게임 구현(`src/game/MapData.*`): 시작할 때는 빌드에 포함된 맵을 쓴다. `reload_map`을 받으면 파일을 `tools/Generate-ArenaMap.ps1`과 같은 범위 규칙으로 검증한다. 통과하면 `ArenaScene::reset`으로 라운드를 다시 시작하고, 실패하면 기존 맵을 유지한 채 사유를 `log`에 남긴다. 에디터에서 일시정지 중이면 재시작 알림(입력·시간·카메라 초기화)은 다음 물리 틱에 처리된다.
 

@@ -243,7 +243,11 @@ EnemyBrainCommand Enemy::tickBrain(float dt, const EnemyBrainContext& ctx)
                 patrolIndex %= patrolWaypoints.size();
                 glm::vec3 wp = patrolWaypoints[patrolIndex];
                 glm::vec3 toWpXZ{wp.x - tank.position().x, 0.0f, wp.z - tank.position().z};
-                if (glm::length(toWpXZ) < n.param("arrive_dist", 2.0f) && patrolWaypoints.size() > 1)
+                // Smoothed (spline) paths are densely sampled, so skip every waypoint already inside the
+                // arrival radius; the target then stays ahead on the curve instead of stalling per sample.
+                const float arriveDist = n.param("arrive_dist", 2.0f);
+                for (std::size_t skipped = 0; glm::length(toWpXZ) < arriveDist && patrolWaypoints.size() > 1
+                     && skipped < patrolWaypoints.size(); ++skipped)
                 {
                     patrolIndex = (patrolIndex + 1) % patrolWaypoints.size();
                     wp = patrolWaypoints[patrolIndex];

@@ -112,3 +112,19 @@
   - 그림자 광원: `ShadowMap::SetLightDirection(-0.5, 1, 0.7)`을 초기화 때 명시했다. 셰이더에 하드코딩된 확산광 방향과 같아야 하므로, 바꿀 때는 tank.fs와 floor.fs도 함께 바꾼다.
   - 스카이박스: 줌 중에는 `Skybox::setIntensity`로 하늘을 72%까지 어둡게 한다.
   - 동적광 영구광: 코믹 비행 중 플레이어를 따라다니는 주황 영구광(ttl 0, fadeOut 끔, 반경 7.5 m)을 `Allocate`/`Get`/`Free`로 관리한다. 라운드 재시작의 `Clear()` 뒤에는 핸들이 무효가 되어 다시 할당한다.
+
+## 15. 라이브 에디터: 한글 깨짐, 시간·경로 스플라인, 아레나 재컴파일 (2026-12-04)
+
+- 한글 깨짐 원인: 게임 프로젝트가 `/utf-8` 없이 컴파일돼서 `LiveLink.cpp`의 한글 리터럴이 CP949로 `live/telemetry.json`에 기록됐다.
+  - 게임 쪽: `#pragma execution_character_set("utf-8")`을 넣고, 로그와 desc를 기록하기 전에 `ensureUtf8()`로 변환한다.
+  - 에디터 쪽: 받은 문자열을 `repairStrings()`로 복구하고, malgun 폰트에 범위 필터를 걸지 않고 기호 폰트를 병합한다.
+  - 근본 해결은 게임 vcxproj에 `/utf-8`을 추가하는 것이다. 공용 설정이라 재성과 합의 후 결정한다.
+- 시간 보간 스플라인: `game::EaseSpline`(최대 16키, Catmull-Rom 또는 monotone Hermite)과 `easeOr`를 추가했다. 에디터 곡선 패널에서 점을 드래그·추가·삭제하면 `flip.align`(R 정렬)과 `flip.settle`(착지 회복)에 바로 적용된다. `TankEntity`의 두 진행률 계산이 스플라인을 우선 쓰고, 없으면 기존 smoothstep을 쓴다.
+- 순찰 경로 스플라인: `enemies[].patrolSpline {enabled, closed, tension, samples}`(선택 필드)를 추가했다. 카디널 스플라인으로 샘플링한 점을 적이 따라간다. 에디터 맵 패널에서 웨이포인트 편집과 곡선 미리보기를 지원한다.
+- 아레나 재컴파일: 에디터 "아레나 빌드" 패널이 다음 순서로 동작한다.
+  1. 맵과 BT를 저장한다.
+  2. `quit_game`으로 게임을 닫는다.
+  3. vswhere로 찾은 MSBuild로 `ChaosTankArena.vcxproj`를 빌드하고 로그를 패널에 흘린다.
+  4. 성공하면 게임을 다시 실행한다.
+  - 명령 seq는 양쪽 모두 이전 파일 값에서 이어 쓴다. 게임은 시작 시 남아 있던 명령을 무시한다.
+- 작업 분담: 에디터 구현은 서브에이전트가 했다. Claude는 검토, `TankEntity` 연결, 커밋을 맡았다.

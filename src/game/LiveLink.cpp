@@ -1,4 +1,10 @@
 ﻿// Game side of the live editor protocol: tuning.json in, commands.json in, telemetry.json out.
+// The game project is compiled without /utf-8, so narrow literals would be stored in the ANSI code page
+// (CP949 here) and reach the editor as broken Korean. Force UTF-8 literals for this file; strings coming
+// from other translation units are converted by ensureUtf8() before they are written to telemetry.
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma execution_character_set("utf-8")
+#endif
 #include "game/LiveLink.h"
 
 #include "game/ArenaScene.h"
@@ -6,6 +12,7 @@
 #include "game/LiveTuning.h"
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <sstream>
 #include <system_error>
@@ -49,6 +56,111 @@ bool writeAtomic(const std::filesystem::path& path, const std::string& text)
             return false;
     }
     return MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+}
+
+bool isValidUtf8(const std::string& s)
+{
+    std::size_t i = 0;
+    while (i < s.size())
+    {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        std::size_t extra = 0;
+        if (c < 0x80)
+            extra = 0;
+        else if (c >= 0xC2 && c <= 0xDF)
+            extra = 1;
+        else if (c >= 0xE0 && c <= 0xEF)
+            extra = 2;
+        else if (c >= 0xF0 && c <= 0xF4)
+            extra = 3;
+        else
+            return false;
+        if (extra > 0 && i + extra >= s.size())
+            return false;
+        for (std::size_t k = 1; k <= extra; ++k)
+            if ((static_cast<unsigned char>(s[i + k]) & 0xC0) != 0x80)
+                return false;
+        i += extra + 1;
+    }
+    return true;
+}
+
+// Converts ANSI code page text (literals from files compiled without /utf-8) to UTF-8. Valid UTF-8 is kept.
+std::string ensureUtf8(const std::string& s)
+{
+    if (isValidUtf8(s))
+        return s;
+    const int wlen = MultiByteToWideChar(CP_ACP, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (wlen <= 0)
+        return s;
+    std::wstring w(static_cast<std::size_t>(wlen), L'\0');
+    MultiByteToWideChar(CP_ACP, 0, s.data(), static_cast<int>(s.size()), w.data(), wlen);
+    const int len = WideCharToMultiByte(CP_UTF8, 0, w.data(), wlen, nullptr, 0, nullptr, nullptr);
+    if (len <= 0)
+        return s;
+    std::string out(static_cast<std::size_t>(len), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), wlen, out.data(), len, nullptr, nullptr);
+    return out;
+}
+
+// Posts WM_CLOSE to this process's visible top-level windows (the GLFW game window). GLFW turns it into
+// glfwWindowShouldClose, so the main loop ends and shuts down normally.
+BOOL CALLBACK closeOwnWindow(HWND hwnd, LPARAM)
+{
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == GetCurrentProcessId() && IsWindowVisible(hwnd) && GetWindow(hwnd, GW_OWNER) == nullptr)
+        PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    return TRUE;
+}
+
+// Curves whose progress the game can replace with an editor spline (see LiveTuning.h easeOr()).
+EaseSpline* easeSplineFor(const std::string& name)
+{
+    LiveTuning& t = liveTuning();
+    if (name == "flip.align")
+        return &t.flip.alignEase;
+    if (name == "flip.settle")
+        return &t.flip.settleEase;
+    return nullptr;
+}
+
+// spec: { "mode": "catmull" | "monotone", "points": [[u, y], ...] }. Anything else clears the spline.
+void applySpline(EaseSpline& spline, const json::Value& spec)
+{
+    spline.clear();
+    const json::Value* points = spec.isObject() ? spec.find("points") : nullptr;
+    if (!points || !points->isArray() || points->arr.empty())
+        return;
+    std::vector<std::pair<float, float>> keys;
+    for (const json::Value& p : points->arr)
+    {
+        if (!p.isArray() || p.arr.size() < 2 || !p.arr[0].isNumber() || !p.arr[1].isNumber())
+            continue;
+        const float x = static_cast<float>(p.arr[0].n);
+        const float y = static_cast<float>(p.arr[1].n);
+        if (!std::isfinite(x) || !std::isfinite(y) || x <= 0.0005f || x >= 0.9995f)
+            continue; // endpoints are pinned below
+        keys.emplace_back(x, std::clamp(y, -1.0f, 2.0f));
+    }
+    std::sort(keys.begin(), keys.end());
+    spline.xs[0] = 0.0f;
+    spline.ys[0] = 0.0f;
+    int n = 1;
+    for (const auto& [x, y] : keys)
+    {
+        if (n >= EaseSpline::kMaxPoints - 1)
+            break;
+        if (x - spline.xs[n - 1] < 0.001f)
+            continue;
+        spline.xs[n] = x;
+        spline.ys[n] = y;
+        ++n;
+    }
+    spline.xs[n] = 1.0f;
+    spline.ys[n] = 1.0f;
+    spline.count = n + 1;
+    spline.monotone = spec.str("mode") == "monotone";
 }
 
 bool changed(const std::filesystem::path& path, std::filesystem::file_time_type& last)
@@ -118,6 +230,23 @@ json::Value curve(const char* name, const char* kind, float duration, float rate
     c["duration"] = duration;
     c["rate"] = rate;
     c["max_rate"] = maxRate;
+    const EaseSpline* spline = easeSplineFor(name);
+    c["spline_supported"] = spline != nullptr;
+    if (spline && spline->active())
+    {
+        json::Value spec = json::Value::object();
+        spec["mode"] = spline->monotone ? "monotone" : "catmull";
+        json::Value points = json::Value::array();
+        for (int i = 0; i < spline->count; ++i)
+        {
+            json::Value p = json::Value::array();
+            p.push(spline->xs[static_cast<std::size_t>(i)]);
+            p.push(spline->ys[static_cast<std::size_t>(i)]);
+            points.push(std::move(p));
+        }
+        spec["points"] = std::move(points);
+        c["spline"] = std::move(spec);
+    }
     return c;
 }
 } // namespace
@@ -153,6 +282,16 @@ LiveLink::LiveLink()
     std::error_code ec;
     std::filesystem::create_directories(dir_, ec);
     enabled_ = !ec;
+
+    // Ignore a commands.json left over from an earlier run (for example the quit_game that closed the
+    // previous instance before the editor rebuilt it). Only commands with a larger seq are executed.
+    std::string text;
+    json::Value doc;
+    if (enabled_ && readFile(dir_ / "commands.json", text) && json::parse(text, doc))
+    {
+        commandSeq_ = static_cast<long long>(doc.num("seq", -1.0));
+        changed(dir_ / "commands.json", commandsTime_);
+    }
 }
 
 void LiveLink::add(const char* name, const char* group, float& v, float lo, float hi, const char* desc)
@@ -213,6 +352,10 @@ void LiveLink::readTuning()
     if (seq <= tuningSeq_)
         return;
     tuningSeq_ = seq;
+    if (const json::Value* curves = doc.find("curves"); curves && curves->isObject())
+        for (const auto& [name, spec] : curves->obj)
+            if (EaseSpline* spline = easeSplineFor(name))
+                applySpline(*spline, spec);
     const json::Value* params = doc.find("params");
     if (!params || !params->isObject())
         return;
@@ -245,8 +388,14 @@ void LiveLink::readCommands()
         return;
     for (const json::Value& c : list->arr)
     {
-        if (c.str("op") == "reset_params")
+        const std::string op = c.str("op");
+        if (op == "reset_params")
             resetParams();
+        else if (op == "quit_game")
+        {
+            log("quit_game: closing the game window");
+            EnumWindows(closeOwnWindow, 0);
+        }
         else
             pending_.push_back(c);
     }
@@ -263,6 +412,8 @@ void LiveLink::resetParams()
 {
     for (Param& p : params_)
         *p.value = p.def;
+    liveTuning().flip.alignEase.clear();
+    liveTuning().flip.settleEase.clear();
     log("params reset");
 }
 
@@ -308,7 +459,7 @@ void LiveLink::log(std::string line)
 {
     if (logs_.size() >= 20)
         logs_.erase(logs_.begin());
-    logs_.push_back(std::move(line));
+    logs_.push_back(ensureUtf8(line));
 }
 
 void LiveLink::publish(double now, const ArenaScene& scene, const json::Value& render, const json::Value& gpuMs,
@@ -345,7 +496,7 @@ void LiveLink::publish(double now, const ArenaScene& scene, const json::Value& r
         d["default"] = p.def;
         d["min"] = p.min;
         d["max"] = p.max;
-        d["desc"] = p.desc;
+        d["desc"] = ensureUtf8(p.desc);
         defs.push(std::move(d));
     }
     doc["param_defs"] = std::move(defs);

@@ -723,7 +723,7 @@ void TankEntity::applyDrive(
     {
         hullAlignElapsed_ += dt;
         const float u = std::min(hullAlignElapsed_ / std::max(liveTuning().flip.alignDuration, 1e-4f), 1.0f);
-        const float weight = smoothProgress(u);
+        const float weight = easeOr(liveTuning().flip.alignEase, u, smoothProgress(u));
         const glm::quat end = buildBodyRotation(hullAlignTargetYaw_, 0.0f);
         const glm::quat goal = glm::normalize(glm::slerp(hullAlignStartRot_, end, weight));
         curr_.angularVel = glm::vec3{0.0f};
@@ -837,7 +837,7 @@ void TankEntity::applyDrive(
                 // Follow the landing curve within the same angular speed limit as free rotation.
                 recoilSettleElapsed_ += dt;
                 const float u = std::clamp(recoilSettleElapsed_ / std::max(liveTuning().flip.settleDuration, 1e-4f), 0.0f, 1.0f);
-                const glm::quat goal = glm::normalize(glm::slerp(recoilStartRot_, targetRot, smoothProgress(u)));
+                const glm::quat goal = glm::normalize(glm::slerp(recoilStartRot_, targetRot, easeOr(liveTuning().flip.settleEase, u, smoothProgress(u))));
                 curr_.bodyRot = limitedSlerp(curr_.bodyRot, goal, 1.0f, rotationBudget);
                 if (u >= 1.0f && rotationGap(curr_.bodyRot, targetRot) < 0.001f)
                 {

@@ -463,6 +463,13 @@ NodeAction drawBtNode(
 }
 } // namespace
 
+bool btPanelSavePending()
+{
+    if (!gState.hasDoc || !gState.dirty)
+        return true;
+    return saveBtFile(false, nullptr);
+}
+
 void drawBtPanel(LiveClient& client)
 {
     ImGui::SetNextWindowPos(ImVec2(1140.0f, 28.0f), ImGuiCond_FirstUseEver);

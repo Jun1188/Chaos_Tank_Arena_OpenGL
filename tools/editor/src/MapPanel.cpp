@@ -1,4 +1,4 @@
-﻿// 맵 편집 패널: assets/maps/arena.json XZ 평면도(-Z 상단), 줌/팬, 선택/드래그 이동, 속성 편집, 텔레메트리 오버레이
+﻿// 맵 편집 패널: assets/maps/arena.json XZ 평면도(-Z 상단), 줌/팬, 선택/드래그 이동, 속성 편집, 순찰 경로 스플라인, 텔레메트리 오버레이
 #include "LiveClient.h"
 #include "Panels.h"
 
@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace
 {
@@ -22,12 +23,14 @@ struct Selection
 {
     std::string section;
     int index{-1}; // -1이면 단일 객체(player, barricade), 0 이상이면 배열 원소
+    int waypoint{-1}; // enemies 선택 시 patrol 웨이포인트 인덱스(-1이면 적 본체)
 
     bool valid() const { return !section.empty(); }
     void clear()
     {
         section.clear();
         index = -1;
+        waypoint = -1;
     }
     bool equals(std::string_view sec, int idx) const
     {
@@ -90,7 +93,118 @@ game::json::Value* resolveSelection(game::json::Value& doc, const Selection& sel
     const size_t idx = static_cast<size_t>(sel.index);
     if (idx >= sec->arr.size() || !sec->arr[idx].isObject())
         return nullptr;
-    return &sec->arr[idx];
+    if (sel.waypoint < 0)
+        return &sec->arr[idx];
+    game::json::Value* patrol = findMut(sec->arr[idx], "patrol");
+    if (!patrol || !patrol->isArray() || static_cast<size_t>(sel.waypoint) >= patrol->arr.size())
+        return nullptr;
+    game::json::Value& wp = patrol->arr[static_cast<size_t>(sel.waypoint)];
+    return wp.isObject() ? &wp : nullptr;
+}
+
+// ---- Patrol path splines -------------------------------------------------------------------------------
+// arena.json enemies[i].patrolSpline (optional): { "enabled", "closed", "tension", "samples" }.
+// Mirrors game::samplePatrolSpline (src/game/MapData.cpp): cardinal spline, tangent (1 - tension) / 2.
+struct PatrolSplineSettings
+{
+    bool enabled{false};
+    bool closed{true};
+    float tension{0.0f};
+    int samples{8};
+};
+
+PatrolSplineSettings readPatrolSpline(const game::json::Value& enemy)
+{
+    PatrolSplineSettings s;
+    if (const auto* spec = enemy.find("patrolSpline"); spec && spec->isObject())
+    {
+        s.enabled = spec->flag("enabled", s.enabled);
+        s.closed = spec->flag("closed", s.closed);
+        s.tension = std::clamp(static_cast<float>(spec->num("tension", s.tension)), 0.0f, 1.0f);
+        s.samples = std::clamp(static_cast<int>(spec->num("samples", s.samples)), 2, 32);
+    }
+    return s;
+}
+
+void writePatrolSpline(game::json::Value& enemy, const PatrolSplineSettings& s)
+{
+    game::json::Value spec = game::json::Value::object();
+    spec["enabled"] = s.enabled;
+    spec["closed"] = s.closed;
+    spec["tension"] = round2(static_cast<double>(s.tension));
+    spec["samples"] = s.samples;
+    enemy["patrolSpline"] = std::move(spec);
+}
+
+std::vector<ImVec2> readPatrolPoints(const game::json::Value& enemy)
+{
+    std::vector<ImVec2> pts;
+    if (const auto* patrol = enemy.find("patrol"); patrol && patrol->isArray())
+    {
+        for (const auto& wp : patrol->arr)
+        {
+            if (wp.isObject())
+                pts.emplace_back(static_cast<float>(wp.num("x", 0.0)), static_cast<float>(wp.num("z", 0.0)));
+        }
+    }
+    return pts;
+}
+
+// Returns the forward curve in world XZ (ImVec2.x = x, ImVec2.y = z). Closed curves end before the first
+// point; the caller closes the loop. The game additionally walks open curves back (ping-pong).
+std::vector<ImVec2> samplePatrolCurve(const std::vector<ImVec2>& ctrl, const PatrolSplineSettings& s)
+{
+    const size_t n = ctrl.size();
+    if (!s.enabled || n < 2)
+        return ctrl;
+    const float scale = (1.0f - s.tension) * 0.5f;
+    const auto at = [&](std::ptrdiff_t i) -> ImVec2 {
+        const std::ptrdiff_t count = static_cast<std::ptrdiff_t>(n);
+        if (s.closed)
+            return ctrl[static_cast<size_t>(((i % count) + count) % count)];
+        return ctrl[static_cast<size_t>(std::clamp<std::ptrdiff_t>(i, 0, count - 1))];
+    };
+    std::vector<ImVec2> out;
+    const size_t segments = s.closed ? n : n - 1;
+    for (size_t seg = 0; seg < segments; ++seg)
+    {
+        const std::ptrdiff_t i = static_cast<std::ptrdiff_t>(seg);
+        const ImVec2 p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2);
+        const ImVec2 m1((p2.x - p0.x) * scale, (p2.y - p0.y) * scale);
+        const ImVec2 m2((p3.x - p1.x) * scale, (p3.y - p1.y) * scale);
+        for (int k = 0; k < s.samples; ++k)
+        {
+            const float t = static_cast<float>(k) / static_cast<float>(s.samples);
+            const float t2 = t * t, t3 = t2 * t;
+            const float h00 = 2.0f * t3 - 3.0f * t2 + 1.0f, h10 = t3 - 2.0f * t2 + t;
+            const float h01 = -2.0f * t3 + 3.0f * t2, h11 = t3 - t2;
+            out.emplace_back(h00 * p1.x + h10 * m1.x + h01 * p2.x + h11 * m2.x,
+                h00 * p1.y + h10 * m1.y + h01 * p2.y + h11 * m2.y);
+        }
+    }
+    if (!s.closed)
+        out.push_back(ctrl.back());
+    return out;
+}
+
+void drawPolylineDashed(ImDrawList* dl, const std::vector<ImVec2>& pts, bool closed, ImU32 col, float thickness)
+{
+    const size_t n = pts.size();
+    const size_t segs = closed ? n : (n > 0 ? n - 1 : 0);
+    for (size_t i = 0; i < segs; ++i)
+    {
+        const ImVec2 a = pts[i];
+        const ImVec2 b = pts[(i + 1) % n];
+        const float len = std::hypot(b.x - a.x, b.y - a.y);
+        const int dashes = std::max(1, static_cast<int>(len / 6.0f));
+        for (int d = 0; d < dashes; d += 2)
+        {
+            const float t0 = static_cast<float>(d) / static_cast<float>(dashes);
+            const float t1 = std::min(1.0f, static_cast<float>(d + 1) / static_cast<float>(dashes));
+            dl->AddLine(ImVec2(a.x + (b.x - a.x) * t0, a.y + (b.y - a.y) * t0),
+                ImVec2(a.x + (b.x - a.x) * t1, a.y + (b.y - a.y) * t1), col, thickness);
+        }
+    }
 }
 
 const char* sectionLabel(std::string_view sec)
@@ -103,6 +217,52 @@ const char* sectionLabel(std::string_view sec)
     if (sec == "barricade") return "바리케이드";
     if (sec == "laneMarks") return "바닥 표식";
     return "개체";
+}
+
+// Waypoint of the selected enemy under the cursor, or -1.
+int pickWaypoint(const game::json::Value& doc, const Selection& sel, float wx, float wz, float zoom)
+{
+    if (sel.section != "enemies" || sel.index < 0)
+        return -1;
+    const auto* enemies = doc.find("enemies");
+    if (!enemies || !enemies->isArray() || static_cast<size_t>(sel.index) >= enemies->arr.size())
+        return -1;
+    const std::vector<ImVec2> pts = readPatrolPoints(enemies->arr[static_cast<size_t>(sel.index)]);
+    const float radius = 9.0f / std::max(zoom, 0.5f);
+    int best = -1;
+    float bestDist = radius;
+    for (size_t i = 0; i < pts.size(); ++i)
+    {
+        const float d = std::hypot(wx - pts[i].x, wz - pts[i].y);
+        if (d <= bestDist)
+        {
+            bestDist = d;
+            best = static_cast<int>(i);
+        }
+    }
+    return best;
+}
+
+// Inserts a waypoint after the selected one (or appends) and selects it.
+void addWaypoint(game::json::Value& doc, Selection& sel, float wx, float wz)
+{
+    game::json::Value* enemy = nullptr;
+    if (game::json::Value* enemies = findMut(doc, "enemies"); enemies && enemies->isArray()
+        && sel.section == "enemies" && sel.index >= 0 && static_cast<size_t>(sel.index) < enemies->arr.size())
+        enemy = &enemies->arr[static_cast<size_t>(sel.index)];
+    if (!enemy || !enemy->isObject())
+        return;
+    game::json::Value& patrol = (*enemy)["patrol"];
+    if (!patrol.isArray())
+        patrol = game::json::Value::array();
+    game::json::Value wp = game::json::Value::object();
+    wp["x"] = round2(static_cast<double>(wx));
+    wp["z"] = round2(static_cast<double>(wz));
+    size_t at = patrol.arr.size();
+    if (sel.waypoint >= 0 && static_cast<size_t>(sel.waypoint) < patrol.arr.size())
+        at = static_cast<size_t>(sel.waypoint) + 1;
+    patrol.arr.insert(patrol.arr.begin() + static_cast<std::ptrdiff_t>(at), std::move(wp));
+    sel.waypoint = static_cast<int>(at);
 }
 
 void loadMapFile()
@@ -136,6 +296,21 @@ void loadMapFile()
     gState.viewFitted = false;
     gState.statusMsg = "로드 완료";
     gState.statusError = false;
+}
+
+bool writeMapFile()
+{
+    const std::string text = game::json::dump(gState.doc, 2) + "\n";
+    if (!atomicWriteText(std::filesystem::path(kMapPathStr), text))
+    {
+        gState.statusMsg = "저장 실패: assets/maps/arena.json";
+        gState.statusError = true;
+        return false;
+    }
+    gState.dirty = false;
+    gState.statusMsg = "저장 완료";
+    gState.statusError = false;
+    return true;
 }
 
 void saveMapFile(LiveClient& client)
@@ -338,6 +513,22 @@ void deleteSelected()
 {
     if (!gState.selected.valid() || gState.selected.index < 0)
         return;
+    if (gState.selected.waypoint >= 0)
+    {
+        if (game::json::Value* enemies = findMut(gState.doc, "enemies"); enemies && enemies->isArray()
+            && static_cast<size_t>(gState.selected.index) < enemies->arr.size())
+        {
+            game::json::Value* patrol = findMut(enemies->arr[static_cast<size_t>(gState.selected.index)], "patrol");
+            if (patrol && patrol->isArray() && static_cast<size_t>(gState.selected.waypoint) < patrol->arr.size())
+            {
+                patrol->arr.erase(patrol->arr.begin() + gState.selected.waypoint);
+                gState.dirty = true;
+            }
+        }
+        gState.selected.waypoint = -1;
+        gState.isDragging = false;
+        return;
+    }
     game::json::Value* arr = findMut(gState.doc, gState.selected.section);
     if (!arr || !arr->isArray())
         return;
@@ -350,6 +541,13 @@ void deleteSelected()
     gState.dirty = true;
 }
 } // namespace
+
+bool mapPanelSavePending()
+{
+    if (!gState.hasDoc || !gState.dirty)
+        return true;
+    return writeMapFile();
+}
 
 void drawMapPanel(LiveClient& client)
 {
@@ -529,7 +727,17 @@ void drawMapPanel(LiveClient& client)
         // 좌클릭 선택 및 드래그 이동
         if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
         {
-            gState.selected = pickNearestObject(gState.doc, mouseWorld.x, mouseWorld.y, gState.zoom);
+            // Waypoints of the selected enemy take priority; Ctrl+click on empty space adds one.
+            const int wp = pickWaypoint(gState.doc, gState.selected, mouseWorld.x, mouseWorld.y, gState.zoom);
+            if (wp >= 0)
+                gState.selected.waypoint = wp;
+            else if (io.KeyCtrl && gState.selected.section == "enemies" && gState.selected.index >= 0)
+            {
+                addWaypoint(gState.doc, gState.selected, mouseWorld.x, mouseWorld.y);
+                gState.dirty = true;
+            }
+            else
+                gState.selected = pickNearestObject(gState.doc, mouseWorld.x, mouseWorld.y, gState.zoom);
             if (game::json::Value* selObj = resolveSelection(gState.doc, gState.selected))
             {
                 gState.isDragging = true;
@@ -723,21 +931,46 @@ void drawMapPanel(LiveClient& client)
                 const float yaw = static_cast<float>(item.num("yaw", 180.0));
                 const ImVec2 c = toScreen(ex, ez);
 
-                if (sel)
+                // Patrol path: spline curve (or raw waypoint loop) for every enemy, handles for the selected one.
+                const std::vector<ImVec2> ctrl = readPatrolPoints(item);
+                if (!ctrl.empty())
                 {
-                    if (const auto* patrol = item.find("patrol"); patrol && patrol->isArray() && !patrol->arr.empty())
+                    const PatrolSplineSettings spline = readPatrolSpline(item);
+                    const bool smooth = spline.enabled && ctrl.size() >= 2;
+                    // Raw paths loop through the waypoints (game cycles the index); open splines ping-pong.
+                    const bool closedLoop = smooth ? spline.closed : ctrl.size() >= 3;
+                    std::vector<ImVec2> curve = samplePatrolCurve(ctrl, spline);
+                    for (ImVec2& p : curve)
+                        p = toScreen(p.x, p.y);
+                    std::vector<ImVec2> ctrlScr;
+                    for (const ImVec2& p : ctrl)
+                        ctrlScr.push_back(toScreen(p.x, p.y));
+
+                    const ImU32 pathCol = sel ? IM_COL32(255, 196, 120, 240) : IM_COL32(255, 170, 140, 110);
+                    dl->AddLine(c, ctrlScr.front(), IM_COL32(255, 185, 158, sel ? 150 : 60), 1.0f);
+                    if (smooth && sel)
+                        drawPolylineDashed(dl, ctrlScr, closedLoop, IM_COL32(200, 200, 210, 120), 1.0f);
+                    if (curve.size() >= 2)
+                        dl->AddPolyline(curve.data(), static_cast<int>(curve.size()), pathCol,
+                            closedLoop ? ImDrawFlags_Closed : ImDrawFlags_None, sel ? 2.2f : 1.3f);
+
+                    if (sel)
                     {
-                        ImVec2 prev = c;
-                        for (const auto& wp : patrol->arr)
+                        for (size_t k = 0; k < ctrlScr.size(); ++k)
                         {
-                            if (!wp.isObject())
-                                continue;
-                            const ImVec2 wpScr = toScreen(static_cast<float>(wp.num("x", 0.0)),
-                                static_cast<float>(wp.num("z", 0.0)));
-                            dl->AddLine(prev, wpScr, IM_COL32(255, 185, 158, 210), 1.2f);
-                            dl->AddCircleFilled(wpScr, 3.0f, IM_COL32(255, 185, 158, 230));
-                            prev = wpScr;
+                            const bool wpSel = gState.selected.waypoint == static_cast<int>(k);
+                            dl->AddCircleFilled(ctrlScr[k], wpSel ? 6.0f : 4.5f,
+                                wpSel ? IM_COL32(255, 255, 255, 255) : IM_COL32(255, 196, 120, 255));
+                            dl->AddCircle(ctrlScr[k], wpSel ? 6.0f : 4.5f, IM_COL32(40, 30, 20, 255), 0, 1.2f);
+                            char num[8];
+                            std::snprintf(num, sizeof(num), "%d", static_cast<int>(k) + 1);
+                            dl->AddText(ImVec2(ctrlScr[k].x + 6.0f, ctrlScr[k].y - 16.0f), IM_COL32(255, 230, 200, 230), num);
                         }
+                    }
+                    else
+                    {
+                        for (const ImVec2& p : ctrlScr)
+                            dl->AddCircleFilled(p, 2.5f, IM_COL32(255, 185, 158, 120));
                     }
                 }
 
@@ -824,7 +1057,10 @@ void drawMapPanel(LiveClient& client)
         ImGui::SeparatorText("속성 편집");
         if (game::json::Value* selObj = resolveSelection(gState.doc, gState.selected))
         {
-            if (gState.selected.index >= 0)
+            if (gState.selected.waypoint >= 0)
+                ImGui::Text("%s #%d · 웨이포인트 %d", sectionLabel(gState.selected.section), gState.selected.index + 1,
+                    gState.selected.waypoint + 1);
+            else if (gState.selected.index >= 0)
                 ImGui::Text("%s #%d", sectionLabel(gState.selected.section), gState.selected.index + 1);
             else
                 ImGui::Text("%s", sectionLabel(gState.selected.section));
@@ -849,8 +1085,65 @@ void drawMapPanel(LiveClient& client)
             if (gState.selected.index >= 0)
             {
                 ImGui::Spacing();
-                if (ImGui::Button("선택 삭제", ImVec2(-1.0f, 0.0f)))
+                if (ImGui::Button(gState.selected.waypoint >= 0 ? "웨이포인트 삭제" : "선택 삭제", ImVec2(-1.0f, 0.0f)))
                     deleteSelected();
+            }
+
+            // 순찰 경로(적): 웨이포인트 목록과 스플라인 설정
+            if (gState.selected.section == "enemies" && gState.selected.index >= 0)
+            {
+                game::json::Value* enemies = findMut(gState.doc, "enemies");
+                game::json::Value* enemy = (enemies && enemies->isArray()
+                    && static_cast<size_t>(gState.selected.index) < enemies->arr.size())
+                    ? &enemies->arr[static_cast<size_t>(gState.selected.index)] : nullptr;
+                if (enemy && enemy->isObject())
+                {
+                    ImGui::SeparatorText("순찰 경로");
+                    const std::vector<ImVec2> ctrl = readPatrolPoints(*enemy);
+                    ImGui::TextDisabled("웨이포인트 %d개 · Ctrl+클릭: 추가", static_cast<int>(ctrl.size()));
+                    if (ImGui::Button("웨이포인트 추가", ImVec2(-1.0f, 0.0f)))
+                    {
+                        // Next to the selected waypoint (or the last one / the enemy) so it is easy to drag.
+                        ImVec2 base(static_cast<float>(enemy->num("x", 0.0)), static_cast<float>(enemy->num("z", 0.0)));
+                        if (!ctrl.empty())
+                        {
+                            const int ref = gState.selected.waypoint >= 0 ? gState.selected.waypoint : static_cast<int>(ctrl.size()) - 1;
+                            base = ctrl[static_cast<size_t>(std::clamp(ref, 0, static_cast<int>(ctrl.size()) - 1))];
+                        }
+                        addWaypoint(gState.doc, gState.selected, base.x + 3.0f, base.y);
+                        gState.dirty = true;
+                    }
+                    for (size_t k = 0; k < ctrl.size(); ++k)
+                    {
+                        char label[64];
+                        std::snprintf(label, sizeof(label), "%d: (%.1f, %.1f)", static_cast<int>(k) + 1, ctrl[k].x, ctrl[k].y);
+                        if (ImGui::Selectable(label, gState.selected.waypoint == static_cast<int>(k)))
+                            gState.selected.waypoint = static_cast<int>(k);
+                    }
+
+                    PatrolSplineSettings spline = readPatrolSpline(*enemy);
+                    bool changed = false;
+                    changed |= ImGui::Checkbox("스플라인 곡선", &spline.enabled);
+                    ImGui::BeginDisabled(!spline.enabled);
+                    changed |= ImGui::Checkbox("닫힌 루프", &spline.closed);
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                        ImGui::SetTooltip("켜면 마지막 웨이포인트에서 처음으로 돌아가고, 끄면 경로를 왕복합니다.");
+                    ImGui::TextDisabled("장력 (0 = Catmull-Rom, 1 = 직선)");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    changed |= ImGui::SliderFloat("##tension", &spline.tension, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::TextDisabled("구간당 샘플 수");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    changed |= ImGui::SliderInt("##samples", &spline.samples, 2, 32, "%d", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::EndDisabled();
+                    if (changed)
+                    {
+                        writePatrolSpline(*enemy, spline);
+                        gState.dirty = true;
+                    }
+                    if (spline.enabled && ctrl.size() < 2)
+                        ImGui::TextColored(ImVec4(0.98f, 0.76f, 0.28f, 1.0f), "웨이포인트가 2개 이상이어야 곡선이 됩니다.");
+                    ImGui::TextDisabled("저장 후 reload_map 또는 재컴파일로 반영");
+                }
             }
         }
         else
@@ -860,6 +1153,7 @@ void drawMapPanel(LiveClient& client)
             ImGui::TextDisabled("맵 크기: %.0f x %.0f",
                 gState.doc.num("width", 0.0), gState.doc.num("depth", 0.0));
             ImGui::TextDisabled("좌클릭 드래그: x/z 이동");
+            ImGui::TextDisabled("적 선택 후 웨이포인트 드래그·Ctrl+클릭 추가");
             ImGui::TextDisabled("우클릭 드래그: 팬");
             ImGui::TextDisabled("마우스 휠: 줌");
         }

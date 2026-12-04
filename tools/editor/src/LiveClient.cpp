@@ -46,6 +46,93 @@ bool atomicWriteText(const std::filesystem::path& path, const std::string& utf8T
     return true;
 }
 
+bool isValidUtf8(const std::string& text)
+{
+    std::size_t i = 0;
+    while (i < text.size())
+    {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        std::size_t extra = 0;
+        if (c < 0x80)
+            extra = 0;
+        else if (c >= 0xC2 && c <= 0xDF)
+            extra = 1;
+        else if (c >= 0xE0 && c <= 0xEF)
+            extra = 2;
+        else if (c >= 0xF0 && c <= 0xF4)
+            extra = 3;
+        else
+            return false;
+        if (extra > 0 && i + extra >= text.size())
+            return false;
+        for (std::size_t k = 1; k <= extra; ++k)
+        {
+            if ((static_cast<unsigned char>(text[i + k]) & 0xC0) != 0x80)
+                return false;
+        }
+        i += extra + 1;
+    }
+    return true;
+}
+
+std::string ensureUtf8(const std::string& text, unsigned codePage)
+{
+    if (text.empty() || isValidUtf8(text))
+        return text;
+    const UINT cp = codePage == 0 ? CP_ACP : codePage;
+    const int wlen = MultiByteToWideChar(cp, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    if (wlen <= 0)
+        return text;
+    std::wstring wide(static_cast<size_t>(wlen), L'\0');
+    MultiByteToWideChar(cp, 0, text.data(), static_cast<int>(text.size()), wide.data(), wlen);
+    const int len = WideCharToMultiByte(CP_UTF8, 0, wide.data(), wlen, nullptr, 0, nullptr, nullptr);
+    if (len <= 0)
+        return text;
+    std::string out(static_cast<size_t>(len), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide.data(), wlen, out.data(), len, nullptr, nullptr);
+    return out;
+}
+
+namespace
+{
+// Older game builds (compiled without /utf-8) write Korean desc/log strings in CP949. Repair them in place
+// so every label reaches ImGui as UTF-8.
+void repairStrings(game::json::Value& v)
+{
+    switch (v.type)
+    {
+    case game::json::Value::Type::String:
+        v.s = ensureUtf8(v.s);
+        break;
+    case game::json::Value::Type::Array:
+        for (auto& item : v.arr)
+            repairStrings(item);
+        break;
+    case game::json::Value::Type::Object:
+        for (auto& [key, item] : v.obj)
+        {
+            key = ensureUtf8(key);
+            repairStrings(item);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+// Highest seq already present in a live/ file, so a restarted editor keeps counting upward and the game
+// (which only applies larger seq values) does not ignore its first writes.
+int existingSeq(const std::filesystem::path& path)
+{
+    std::string text;
+    game::json::Value doc;
+    if (!readTextFile(path, text) || !game::json::parse(text, doc) || !doc.isObject())
+        return 0;
+    const double seq = doc.num("seq", 0.0);
+    return seq > 0.0 && seq < 2.0e9 ? static_cast<int>(seq) : 0;
+}
+} // namespace
+
 bool readTextFile(const std::filesystem::path& path, std::string& out)
 {
     std::ifstream in(path, std::ios::binary);
@@ -63,6 +150,8 @@ LiveClient::LiveClient()
 {
     std::error_code ec;
     std::filesystem::create_directories(liveDir_, ec);
+    tuningSeq_ = existingSeq(tuningPath_);
+    commandSeq_ = existingSeq(commandsPath_);
 }
 
 void LiveClient::poll(double now)
@@ -86,6 +175,7 @@ void LiveClient::poll(double now)
     game::json::Value parsed;
     if (!game::json::parse(text, parsed) || !parsed.isObject())
         return; // 파싱 실패 시 이전 값 유지
+    repairStrings(parsed);
 
     const int seq = static_cast<int>(parsed.num("seq", -1.0));
     // 정상 동작에서는 seq가 증가할 때만 반영하되, 게임 재시작으로 연결이 끊겼던 경우 seq 초기화를 허용한다.
@@ -125,13 +215,22 @@ void LiveClient::setParam(const std::string& name, double value)
     writeTuning();
 }
 
+void LiveClient::setCurveSpline(const std::string& name, game::json::Value spec)
+{
+    curveSplines_[name] = std::move(spec);
+    writeTuning();
+}
+
 void LiveClient::sendCommand(game::json::Value cmd)
 {
     if (!cmd.isObject())
         return;
 
     if (cmd.str("op") == "reset_params")
+    {
         tuningParams_.clear();
+        curveSplines_.clear();
+    }
 
     ++commandSeq_;
     game::json::Value root = game::json::Value::object();
@@ -163,6 +262,13 @@ void LiveClient::writeTuning()
     for (const auto& [k, v] : tuningParams_)
         params[k] = v;
     root["params"] = std::move(params);
+    if (!curveSplines_.empty())
+    {
+        game::json::Value curves = game::json::Value::object();
+        for (const auto& [k, v] : curveSplines_)
+            curves[k] = v;
+        root["curves"] = std::move(curves);
+    }
 
     atomicWriteText(tuningPath_, game::json::dump(root, 2) + "\n");
 }

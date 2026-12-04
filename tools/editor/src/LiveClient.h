@@ -18,6 +18,12 @@ bool atomicWriteText(const std::filesystem::path& path, const std::string& utf8T
 // 파일을 예외 없이 읽어 out에 채운다. 실패 시 false를 반환한다.
 bool readTextFile(const std::filesystem::path& path, std::string& out);
 
+// Returns true when `text` is well-formed UTF-8.
+bool isValidUtf8(const std::string& text);
+// Keeps valid UTF-8 as is; otherwise decodes `text` with `codePage` (0 = CP_ACP, e.g. CP949) and re-encodes
+// it as UTF-8. Used for telemetry written by game builds without /utf-8 and for MSBuild console output.
+std::string ensureUtf8(const std::string& text, unsigned codePage = 0);
+
 class LiveClient
 {
 public:
@@ -35,6 +41,9 @@ public:
     double currentTime() const { return lastNow_; }
 
     void setParam(const std::string& name, double value);
+    // Sends a time-easing spline for curve `name` in tuning.json "curves" (docs/editor/LIVE_PROTOCOL.md).
+    // Pass a spec with an empty "points" array to clear it (the game falls back to its built-in curve).
+    void setCurveSpline(const std::string& name, game::json::Value spec);
     void sendCommand(game::json::Value cmd);
 
     const float* fpsHistory() const { return fpsHistory_.data(); }
@@ -62,6 +71,7 @@ private:
 
     int tuningSeq_{0};
     std::map<std::string, double> tuningParams_;
+    std::map<std::string, game::json::Value> curveSplines_;
     int commandSeq_{0};
 
     std::array<float, kHistorySize> fpsHistory_{};
