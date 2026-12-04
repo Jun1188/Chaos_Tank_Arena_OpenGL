@@ -1782,17 +1782,22 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
             ? glm::vec3{0.25f, 0.33f, 0.40f}
             : (wall.halfExtents.y < 1.0f ? glm::vec3{0.66f, 0.42f, 0.16f} : glm::vec3{0.47f, 0.54f, 0.61f});
         frame.boxes.push_back({makeOBBDrawMatrix(wall), tint,
-            false, false, false, wall.center, glm::length(wall.halfExtents)});
+            false, false, false, wall.center, glm::length(wall.halfExtents), shared::BoxModelKind::Wall});
     }
 
+    // Lane chevrons: flat 1.6 x 1.2 m marker pointing -Z. The box is turned 180 deg so the Meshy
+    // chevron (+Z arrow) points the same way; without the model it is drawn as a thin painted slab.
     const glm::vec3 lanePaint{0.30f, 0.69f, 0.71f};
+    constexpr glm::vec3 kLaneMarkSize{1.6f, 0.06f, 1.2f};
     for (const auto& position : map_.laneMarks)
     {
         const glm::vec3 ground{position.x, 0.0f, position.z};
-        const glm::vec3 mark = ground + glm::vec3{0, surfaceHeight(ground) + 0.018f, 0};
-        const glm::vec3 tip = mark + glm::vec3{0.0f, 0.0f, -1.2f};
-        frame.lines.push_back({mark + glm::vec3{-0.8f, 0.0f, 0.0f}, tip, lanePaint});
-        frame.lines.push_back({mark + glm::vec3{0.8f, 0.0f, 0.0f}, tip, lanePaint});
+        const glm::vec3 center = ground + glm::vec3{0.0f, surfaceHeight(ground) + kLaneMarkSize.y * 0.5f, -kLaneMarkSize.z * 0.5f};
+        const glm::mat4 markDraw = glm::translate(glm::mat4{1.0f}, center)
+            * glm::rotate(glm::mat4{1.0f}, glm::pi<float>(), glm::vec3{0.0f, 1.0f, 0.0f})
+            * glm::scale(glm::mat4{1.0f}, kLaneMarkSize);
+        frame.boxes.push_back({markDraw, lanePaint, false, false, true, center, glm::length(kLaneMarkSize) * 0.5f,
+            shared::BoxModelKind::LaneMarker});
     }
 
     for (const Drum& drum : drums_)
@@ -1827,11 +1832,12 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
     for (const auto& ramp : ramps_)
     {
         frame.boxes.push_back({makeOBBDrawMatrix(ramp.deck), {0.76f, 0.56f, 0.22f}, false, false, false,
-            ramp.deck.center, glm::length(ramp.deck.halfExtents)});
+            ramp.deck.center, glm::length(ramp.deck.halfExtents), shared::BoxModelKind::RampDeck});
         frame.boxes.push_back({makeOBBDrawMatrix(ramp.support), {0.50f, 0.37f, 0.16f}, false, false, false,
             ramp.support.center, glm::length(ramp.support.halfExtents)});
     }
-    frame.boxes.push_back({makeOBBDrawMatrix(barricadeOBB), glm::vec3{0.52f, 0.55f, 0.60f}, false, false, false, barricadeOBB.center, glm::length(barricadeOBB.halfExtents)});
+    frame.boxes.push_back({makeOBBDrawMatrix(barricadeOBB), glm::vec3{0.52f, 0.55f, 0.60f}, false, false, false, barricadeOBB.center, glm::length(barricadeOBB.halfExtents),
+        shared::BoxModelKind::Barricade});
 
     if (debugOverlay_)
     {

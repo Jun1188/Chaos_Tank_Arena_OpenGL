@@ -3,6 +3,8 @@
 #include "tmpBoxing/AssetPath.h"
 #include "tmpBoxing/SandTankModel.h"
 #include "render/ShadowMap.h" // [render:shadow]
+#include "render/PropDebris.h" // [render:props]
+#include "render/PropModels.h" // [render:props]
 
 #include <Model.h>
 #include <Shader.h>
@@ -48,6 +50,44 @@ shared::TankPose lerpPose(const shared::TankPose& a, const shared::TankPose& b, 
     return out;
 }
 } // namespace
+
+// [render:props] Neutral Meshy textures get a light wash of the gameplay colour (wall height bands, ramp ochre).
+static glm::vec3 propTint(const glm::vec3& boxColor)
+{
+    const float peak = std::max({boxColor.r, boxColor.g, boxColor.b, 1e-3f});
+    return glm::mix(glm::vec3{1.0f}, boxColor / peak, 0.35f);
+}
+
+bool PreviewRenderer::hasMeshyProp(const game::PreviewBoxItem& box) const
+{
+    if (!props_ || box.wireframe)
+        return false;
+    switch (box.modelKind)
+    {
+    case shared::BoxModelKind::Wall: return props_->AnyWallReady();
+    case shared::BoxModelKind::RampDeck: return props_->Ready(render::PropMesh::Ramp);
+    case shared::BoxModelKind::Barricade: return props_->Ready(render::PropMesh::Barricade);
+    case shared::BoxModelKind::LaneMarker: return props_->Ready(render::PropMesh::LaneMarker);
+    default: return false;
+    }
+}
+
+bool PreviewRenderer::drawMeshyProp(const game::PreviewBoxItem& box, const glm::mat4& view, const glm::mat4& projection, float alpha)
+{
+    if (!hasMeshyProp(box))
+        return false;
+    props_->SetCamera(view, projection);
+    const glm::vec3 tint = propTint(box.color);
+    switch (box.modelKind)
+    {
+    case shared::BoxModelKind::Wall: props_->DrawWall(box.worldMatrix, tint, alpha); break;
+    case shared::BoxModelKind::RampDeck: props_->DrawRamp(box.worldMatrix, tint, alpha); break;
+    case shared::BoxModelKind::Barricade: props_->DrawFitted(render::PropMesh::Barricade, box.worldMatrix, tint, alpha); break;
+    case shared::BoxModelKind::LaneMarker: props_->DrawFitted(render::PropMesh::LaneMarker, box.worldMatrix, glm::vec3{1.0f}, alpha); break;
+    default: return false;
+    }
+    return true;
+}
 
 PreviewRenderer::PreviewRenderer() = default;
 PreviewRenderer::~PreviewRenderer() = default;
@@ -127,6 +167,10 @@ bool PreviewRenderer::init()
         tankVsPath,
         tankFsPath,
         projectileNormalize);
+
+    // [render:props] Meshy map props through render::TexturedModel. Missing files fall back to boxes.
+    props_ = std::make_unique<render::PropModels>();
+    props_->Init([](std::string_view repoRelative) { return resolveRepoPath(repoRelative); });
 
     glGenVertexArrays(1, &lineVao_);
     glGenBuffers(1, &lineVbo_);
@@ -341,6 +385,15 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
             prop->drawStatic(box.worldMatrix, glm::vec3{1.0f}, view, projection, 1.0f);
     }
 
+    // [render:props] Meshy walls, ramp, barricade and lane marks in place of their boxes.
+    for (const game::PreviewBoxItem& box : frame.boxes)
+    {
+        if (hasMeshyProp(box) && !boxOccludes(box))
+            drawMeshyProp(box, view, projection, 1.0f);
+    }
+    if (props_ && propDebris_)
+        propDebris_->Draw(*props_, view, projection);
+
     if (projectileGlbReady)
     {
         for (const shared::ShellView& shell : frame.shells)
@@ -357,7 +410,7 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
     bool wireActive = false;
     for (const game::PreviewBoxItem& box : frame.boxes)
     {
-        if (isReplacedByModel(box) || (!box.wireframe && resolvePropModel(box.modelKind)))
+        if (isReplacedByModel(box) || (!box.wireframe && resolvePropModel(box.modelKind)) || hasMeshyProp(box))
             continue;
         const bool occludes = boxOccludes(box);
         if (occludes)
@@ -449,6 +502,9 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
             }
             else if (auto* prop = resolvePropModel(ghost.box->modelKind))
                 prop->drawStatic(ghost.box->worldMatrix, glm::vec3{1.0f}, view, projection, ghostAlpha);
+            else if (drawMeshyProp(*ghost.box, view, projection, ghostAlpha)) // [render:props]
+            {
+            }
             else
             {
                 transparentShader_->Bind();
@@ -525,6 +581,15 @@ void PreviewRenderer::drawShadowCasters(const game::PreviewFrame& frame, const g
             projectileModel_->drawStatic(makeShellWorldMatrix(shell.position, shell.velocity), glm::vec3{1.0f}, lightView, lightProjection, 1.0f);
     }
 
+    // [render:props] Meshy props cast shadows too (lane marks are flat paint, skipped).
+    for (const game::PreviewBoxItem& box : frame.boxes)
+    {
+        if (box.modelKind != shared::BoxModelKind::LaneMarker)
+            drawMeshyProp(box, lightView, lightProjection, 1.0f);
+    }
+    if (props_ && propDebris_)
+        propDebris_->Draw(*props_, lightView, lightProjection);
+
     shader_->Bind();
     shader_->SetUniform("view", lightView);
     shader_->SetUniform("projection", lightProjection);
@@ -532,7 +597,8 @@ void PreviewRenderer::drawShadowCasters(const game::PreviewFrame& frame, const g
     {
         const bool tankRigReady = tankGlbReady ||
             (hoverGlbReady && box.fallbackTankKind == shared::TankModelKind::HoverEnemy);
-        if (box.wireframe || (box.tankFallback && tankRigReady))
+        if (box.wireframe || (box.tankFallback && tankRigReady) || hasMeshyProp(box)
+            || box.modelKind == shared::BoxModelKind::LaneMarker)
             continue;
         if ((box.modelKind == shared::BoxModelKind::BarrelIntact && barrelIntactReady) ||
             (box.modelKind == shared::BoxModelKind::BarrelDamaged && barrelDamagedReady) ||
@@ -560,6 +626,9 @@ void PreviewRenderer::shutdown()
         glDeleteVertexArrays(1, &lineVao_);
         lineVao_ = 0;
     }
+    if (props_)
+        props_->Shutdown(); // [render:props]
+    props_.reset();
     projectileModel_.reset();
     barrelDamagedModel_.reset();
     barrelIntactModel_.reset();

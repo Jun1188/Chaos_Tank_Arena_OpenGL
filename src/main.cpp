@@ -27,6 +27,7 @@
 #include "render/ShadowMap.h" // [render:shadow]
 #include "render/ScreenVignette.h" // [render:vignette]
 #include "render/ScorchDecals.h" // [render:scorch]
+#include "render/PropDebris.h" // [render:props]
 #include "tmpBoxing/PreviewRenderer.h"
 
 namespace
@@ -43,6 +44,7 @@ struct RuntimeState
     render::Bloom bloom{}; // [render:bloom]
     render::ScreenVignette vignette{}; // [render:vignette]
     render::ScorchDecals scorch{}; // [render:scorch]
+    render::PropDebris propDebris{}; // [render:props] Meshy debris chunks
     game::PreviewFrame latestFrame{};
     game::PresentedView presentedView{};
 
@@ -190,6 +192,7 @@ void updateFrameEffects(float rawDt)
     const float scaledDt = rawDt * runtime.latestFrame.trickshot.timeScale;
     runtime.particleFx.Update(scaledDt);
     runtime.scorch.Update(scaledDt); // [render:scorch]
+    runtime.propDebris.Update(scaledDt, [&scene = runtime.scene](const glm::vec3& p) { return scene.groundHeightAt(p); }); // [render:props]
     runtime.cameraShake.advance(rawDt);
     for (const auto& event : runtime.scene.consumeEffects())
     {
@@ -225,6 +228,9 @@ void updateFrameEffects(float rawDt)
             if (event.kind == shared::FXKind::HitTank)
             {
                 particles.EmitBurst({render::FxKind::MetalShards, event.position, event.direction, event.scale}); // [render:debris]
+                runtime.propDebris.Spawn({.mesh = render::PropMesh::DebrisMetal, .origin = event.position,
+                    .direction = event.direction, .count = 2, .sizeMin = 0.12f, .sizeMax = 0.22f,
+                    .speedMin = 3.0f, .speedMax = 6.0f, .spread = 0.7f}); // [render:props]
                 spawnGroundScorch(event.position, 1.1f * event.scale, 0.7f, 1.8f); // [render:scorch]
             }
             [[fallthrough]];
@@ -237,6 +243,13 @@ void updateFrameEffects(float rawDt)
             kind = render::FxKind::DrumExplosion;
             runtime.dynamicLights.SpawnDrumExplosion(event.position);
             spawnGroundScorch(event.position, 2.6f * event.scale, 1.0f, 3.0f); // [render:scorch]
+            // [render:props] Barrel bursts into planks and steel hoop plates.
+            runtime.propDebris.Spawn({.mesh = render::PropMesh::DebrisWood, .origin = event.position,
+                .direction = {0.0f, 1.0f, 0.0f}, .count = 5, .sizeMin = 0.30f * event.scale, .sizeMax = 0.55f * event.scale,
+                .speedMin = 6.0f, .speedMax = 11.0f, .spread = 0.95f});
+            runtime.propDebris.Spawn({.mesh = render::PropMesh::DebrisMetal, .origin = event.position,
+                .direction = {0.0f, 1.0f, 0.0f}, .count = 3, .sizeMin = 0.25f * event.scale, .sizeMax = 0.45f * event.scale,
+                .speedMin = 5.0f, .speedMax = 9.0f, .spread = 0.9f, .tint = {1.0f, 0.78f, 0.62f}});
             // Shake fades out with distance from the player (none beyond 25 m).
             const float distance = glm::distance(event.position, runtime.latestFrame.playerPos);
             const float falloff = glm::clamp(1.0f - distance / 25.0f, 0.0f, 1.0f);
@@ -254,7 +267,13 @@ void updateFrameEffects(float rawDt)
             // world surfaces (walls, floor, ramps); movable props would leave a floating decal.
             particles.EmitBurst({render::FxKind::ImpactDebris, event.position, event.direction, event.scale});
             if (event.targetId == game::kInvalidEntityId)
+            {
                 runtime.scorch.Spawn(event.position, event.direction, 0.95f * event.scale, 1.0f);
+                // [render:props] Concrete chips off static walls, floor and ramps.
+                runtime.propDebris.Spawn({.mesh = render::PropMesh::DebrisConcrete, .origin = event.position,
+                    .direction = event.direction, .count = 3, .sizeMin = 0.10f * event.scale, .sizeMax = 0.22f * event.scale,
+                    .speedMin = 3.0f, .speedMax = 6.5f, .spread = 0.75f});
+            }
             break;
         }
         particles.EmitBurst({kind, event.position, event.direction, event.scale});
@@ -426,6 +445,7 @@ void Application::OnInit()
     });
 
     g_Runtime.previewRenderer.init();
+    g_Runtime.previewRenderer.setPropDebris(&g_Runtime.propDebris); // [render:props]
     g_Runtime.hud.init();
     g_Runtime.particleFx.Init(); // [render:particles]
     render::MainLightShadow().Init(2048); // [render:shadow] 2048 depth map covering the whole arena.
@@ -613,6 +633,7 @@ void Application::Update()
             g_Runtime.dynamicLights.Clear(); // [render:dynamiclight]
             g_Runtime.particleFx.Reset();
             g_Runtime.scorch.Clear(); // [render:scorch]
+            g_Runtime.propDebris.Clear(); // [render:props]
             g_Runtime.previewRenderer.clearPlayerMotion(); // [render:particles]
             if (!m_Cameras.empty())
                 resetArenaCamera(m_Cameras[0]);

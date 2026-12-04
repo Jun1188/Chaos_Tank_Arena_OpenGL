@@ -18,3 +18,13 @@
   - 잔해: 상자 중심이 원점(회전 파편용). 해당 파일은 `debris-wood`(1.0×0.191×0.35, 109), `debris-concrete`(1.0×0.706×0.824, 122), `debris-metal`(1.0×1.0×0.153, 122).
 - 아직 `PreviewRenderer`·맵 데이터에 연결하지 않았다. 연결은 render 담당과 협의한다(prop 종류 추가, 충돌 상자 대응).
 - `hover-enemy-heavy.glb`: 무한궤도 없는 중형 호버 적. Meshy 재생성 → 리메시(2,874 tris)를 거쳤다. 텍스처는 4k PBR 3장을 1k 기본색 1장으로 줄였다(28 MB → 1.6 MB). 금속 0·거칠기 0.8 고정이다. 바닥 중앙이 원점이고 크기는 1.0(X)×0.388(Y)×0.749(Z)이며, 포신은 −X 쪽을 향한다. 적 탱크 대체·추가 여부는 팀과 협의한다.
+
+## 2026-12-04 렌더 연결 (Meshy 2차 8종)
+
+- `render::PropModels`(`src/render/PropModels.*`)가 `render::TexturedModel`로 읽고 `assets/shaders/props/prop.{vs,fs}`(그림자·동적 조명 포함)로 그린다. 경로는 `tmpBoxing::resolveRepoPath`를 써서 저장소 루트와 exe 옆(`build/x64/<Config>`) 모두에서 찾는다.
+- 게임은 `shared::BoxModelKind`(`Wall`·`RampDeck`·`Barricade`·`LaneMarker`)로 상자 종류만 알려 주고, 렌더러가 충돌 상자 행렬에 메시를 맞춘다. 파일이 없으면 기존 상자로 그린다.
+  - 벽: 높이 6 m 초과는 `wall-fort-module`, 이하는 `wall-cover-module`. 모듈의 길이:높이 비를 유지해 긴 벽은 여러 장 이어 붙인다.
+  - 경사로: `ramp-desert`는 양쪽 경사라서 오르막 절반만 클립 평면으로 잘라 데크 경사에 맞춘다(마루 X 45%, 데크 높이 Y 72%는 메시 실측값).
+  - 바리케이드·차선 표시: 메시 경계를 상자에 맞춘다. 차선 표시는 1.6×0.06×1.2 m 판이며 화살표가 −Z를 향한다.
+- 파편 3종은 `render::PropDebris`가 FX 이벤트에서 생성한다. 나무통 폭발=나무+금속, 탱크 피격=금속, 정적 지형 착탄=콘크리트.
+- `hover-enemy-heavy.glb`는 아직 연결하지 않았다(적 대체 여부 팀 협의).

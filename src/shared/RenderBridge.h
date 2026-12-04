@@ -85,6 +85,11 @@ enum class BoxModelKind : std::uint8_t
     BarrelIntact,
     BarrelDamaged,
     ProjectileFallback,
+    // Meshy map props (render::PropModels). New values go at the end; Box stays the fallback look.
+    Wall,
+    RampDeck,
+    Barricade,
+    LaneMarker,
 };
 
 struct PreviewBoxItem

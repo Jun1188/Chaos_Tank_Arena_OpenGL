@@ -27,5 +27,9 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)ScreenVignette.h" /> <!-- [render:vignette] -->
     <ClCompile Include="$(MSBuildThisFileDirectory)ScorchDecals.cpp" /> <!-- [render:scorch] -->
     <ClInclude Include="$(MSBuildThisFileDirectory)ScorchDecals.h" /> <!-- [render:scorch] -->
+    <ClCompile Include="$(MSBuildThisFileDirectory)PropModels.cpp" /> <!-- [render:props] -->
+    <ClInclude Include="$(MSBuildThisFileDirectory)PropModels.h" /> <!-- [render:props] -->
+    <ClCompile Include="$(MSBuildThisFileDirectory)PropDebris.cpp" /> <!-- [render:props] -->
+    <ClInclude Include="$(MSBuildThisFileDirectory)PropDebris.h" /> <!-- [render:props] -->
   </ItemGroup>
 </Project>

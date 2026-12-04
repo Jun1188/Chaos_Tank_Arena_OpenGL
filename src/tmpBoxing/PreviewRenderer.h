@@ -9,6 +9,12 @@
 class Model;
 class Shader;
 
+namespace render
+{
+class PropModels;
+class PropDebris;
+}
+
 namespace tmpBoxing
 {
 class SandTankModel;
@@ -50,6 +56,8 @@ public:
     // Call when the player's explosion jump starts (FXKind::Takeoff from the player).
     void notifyPlayerTakeoff() { jumpLatched_ = true; jumpLatchTime_ = 0.0f; }
     JumpBlurSettings& jumpBlurSettings() { return jumpBlur_; }
+    // [render:props] Flying Meshy debris owned by the caller; drawn in the colour and shadow passes.
+    void setPropDebris(const render::PropDebris* debris) { propDebris_ = debris; }
     void draw(const game::PreviewFrame& frame, const glm::mat4& view, const glm::mat4& projection);
     // [render:shadow] depth-only pass: draws opaque tanks/boxes from the light
     void drawShadowCasters(const game::PreviewFrame& frame, const glm::mat4& lightView, const glm::mat4& lightProjection);
@@ -75,6 +83,10 @@ private:
     std::unique_ptr<SandTankModel> barrelIntactModel_{};
     std::unique_ptr<SandTankModel> barrelDamagedModel_{};
     std::unique_ptr<SandTankModel> projectileModel_{};
+    std::unique_ptr<render::PropModels> props_{}; // [render:props] Meshy map props (walls, ramp, barricade, lane marks, debris)
+    const render::PropDebris* propDebris_{};
+    bool drawMeshyProp(const game::PreviewBoxItem& box, const glm::mat4& view, const glm::mat4& projection, float alpha);
+    bool hasMeshyProp(const game::PreviewBoxItem& box) const;
     unsigned int lineVao_{0};
     unsigned int lineVbo_{0};
     bool initialized_{false};
