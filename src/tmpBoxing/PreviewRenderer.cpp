@@ -675,6 +675,28 @@ void PreviewRenderer::recordPlayerMotion(const game::PreviewFrame& frame, float 
         std::max({frame.playerDriveInput, frame.boostRatio, frame.playerComicLaunch}), 0.0f, 1.0f);
     const float rate = target > controlBlend_ ? 12.0f : 6.0f;
     controlBlend_ += (target - controlBlend_) * (1.0f - std::exp(-rate * dt));
+
+    // Hull acceleration (smoothed velocity derivative) thickens the blur; steady cruising stays light.
+    const glm::vec3 hullPos{player->pose.bodyWorld[3]};
+    if (dt > 1e-4f)
+    {
+        if (hasMotionVelocity_)
+        {
+            const glm::vec3 rawVelocity = (hullPos - motionLastPos_) / dt;
+            const glm::vec3 smoothed = glm::mix(motionVelocity_, rawVelocity, 1.0f - std::exp(-14.0f * dt));
+            const float accel = glm::length(smoothed - motionVelocity_) / dt;
+            motionVelocity_ = smoothed;
+            const float accelTarget = std::clamp((accel - 3.0f) / 22.0f, 0.0f, 1.0f);
+            const float accelRate = accelTarget > accelBoost_ ? 7.0f : 1.6f;
+            accelBoost_ += (accelTarget - accelBoost_) * (1.0f - std::exp(-accelRate * dt));
+        }
+        else
+        {
+            motionVelocity_ = glm::vec3{0.0f};
+            hasMotionVelocity_ = true;
+        }
+        motionLastPos_ = hullPos;
+    }
     if (!playerMotion_.empty() && motionTime_ - playerMotion_.back().time < 0.008f)
         return;
     playerMotion_.push_back({player->pose, motionTime_});
@@ -964,7 +986,9 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
             const float roll = 1.0f - glm::dot(glm::vec3{past->pose.bodyWorld[1]}, glm::vec3{now.bodyWorld[1]});
             const float strength = controlBlend_ * blurWeight
                 * std::clamp((shift - 0.13f) * 0.68f + (turn + roll) * 2.6f, 0.0f, 1.0f);
-            const float baseAlpha = glm::mix(0.22f - age * 1.55f, 0.42f - age * 1.6f, dash);
+            // Default echoes start faint (45%); acceleration or a comic launch raises them up to 150%.
+            const float intensity = glm::mix(0.45f, 1.5f, std::max(accelBoost_, comic));
+            const float baseAlpha = std::min(0.6f, glm::mix(0.22f - age * 1.55f, 0.42f - age * 1.6f, dash) * intensity);
             if (strength > 0.03f && baseAlpha > 0.0f)
             {
                 if (!echoBatchOpen)
