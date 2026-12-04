@@ -418,21 +418,16 @@ void TankEntity::applyHitImpulse(const glm::vec3& hitPoint, const glm::vec3& imp
     const float len = glm::length(dir);
     dir = (len > 1e-4f) ? (dir / len) : glm::vec3{0.0f, 0.0f, -1.0f};
 
-    if (spec_.comicManeuvers)
-    {
-        // Player: a big readable arc backward along the shell path instead of a lever-driven wobble.
-        applyComicLaunch(ComicImpact::Hit, dir);
-        return;
-    }
-
-    const OBB body = evaluatePose().bodyOBB;
-    // A hit on the player's centerline still rocks the suspension.
-    const glm::vec3 leverPoint = hitPoint + body.axes[1] * (spec_.comicManeuvers ? 0.22f : 0.0f);
-    Physics::applyImpulseAt(body, 1.0f, leverPoint, dir * 21.0f, curr_.velocity, curr_.angularVel);
-    curr_.velocity.y = std::min(kMaxAirRiseSpeed, curr_.velocity.y + 10.5f);
-    const float spinSpeed = glm::length(curr_.angularVel);
-    if (spinSpeed > 20.0f)
-        curr_.angularVel *= 20.0f / spinSpeed;
+    (void)hitPoint;
+    // Normal shells only knock back: a shove along the shell path plus a short hop, no tumble.
+    const glm::vec3 pushXZ = glm::length(glm::vec2{dir.x, dir.z}) > 1e-4f
+        ? glm::normalize(glm::vec3{dir.x, 0.0f, dir.z})
+        : glm::vec3{std::sin(curr_.bodyYaw), 0.0f, std::cos(curr_.bodyYaw)};
+    const glm::vec3 carry = contactVelocity() * 0.4f;
+    curr_.velocity = glm::vec3{carry.x, std::max(carry.y, 0.0f), carry.z} + pushXZ * 9.0f
+        + glm::vec3{0.0f, 4.2f, 0.0f};
+    curr_.angularVel = glm::vec3{0.0f};
+    comicSpinRemaining_ = 0.0f;
     beginAirborneImpact();
 }
 
@@ -477,22 +472,29 @@ void TankEntity::applyComicLaunch(ComicImpact impact, const glm::vec3& awayDir, 
     switch (impact)
     {
     case ComicImpact::Hit:
-        horizontalSpeed = 17.0f * power;
-        upSpeed = 15.5f * power;
-        turns = power > 0.75f ? 3.0f : 2.0f;
+        horizontalSpeed = 18.0f * power;
+        upSpeed = 16.0f * power;
+        turns = power > 0.75f ? 5.0f : 4.0f;
         lockSeconds = 0.9f;
         break;
     case ComicImpact::Fire:
         horizontalSpeed = 9.5f * power;
-        upSpeed = 11.0f * power;
-        turns = 1.0f;
+        upSpeed = 11.5f * power;
+        turns = 2.0f;
         lockSeconds = 0.45f;
+        break;
+    case ComicImpact::SuperJump:
+        horizontalSpeed = 16.0f * power;
+        upSpeed = 17.5f;
+        turns = 3.0f;
+        lockSeconds = 0.0f; // the player keeps air control during a super jump
+        axisWorld = glm::normalize(axisWorld + glm::vec3{0.0f, 0.25f, 0.0f});
         break;
     case ComicImpact::Blast:
     {
-        horizontalSpeed = 14.0f * power;
+        horizontalSpeed = 15.0f * power;
         upSpeed = 17.5f * power;
-        turns = power > 0.8f ? 4.0f : 3.0f;
+        turns = power > 0.8f ? 7.0f : 5.0f;
         lockSeconds = 1.0f;
         // Twist: blend in a yaw spin and a random lean so blasts read as a wild corkscrew.
         std::uniform_real_distribution<float> lean(-0.35f, 0.35f);
@@ -512,7 +514,7 @@ void TankEntity::applyComicLaunch(ComicImpact impact, const glm::vec3& awayDir, 
     const float flightTime = std::max(0.45f, rise / spec_.gravity * 1.86f);
     comicSpinAxisLocal_ = glm::normalize(glm::inverse(curr_.bodyRot) * axisWorld);
     comicSpinTotal_ = comicSpinRemaining_ = turns * glm::two_pi<float>();
-    comicSpinRate_ = std::clamp(comicSpinTotal_ / (flightTime * 0.75f), 8.0f, 30.0f);
+    comicSpinRate_ = std::clamp(comicSpinTotal_ / (flightTime * 0.7f), 12.0f, 55.0f);
     launchLock_ = std::max(launchLock_, lockSeconds);
     comicFlight_ = true;
 }

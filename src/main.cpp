@@ -4,6 +4,8 @@
 #include <format>
 #include <limits>
 #include <print>
+#include <random>
+#include <unordered_map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -34,6 +36,14 @@
 
 namespace
 {
+struct SmogCursor
+{
+    glm::vec3 lastPos{0.0f};
+    float travelled{0.0f};
+    int puffs{0};
+    bool seen{false};
+};
+
 struct RuntimeState
 {
     game::InputBuffer input{};
@@ -49,6 +59,7 @@ struct RuntimeState
     render::PropDebris propDebris{}; // [render:props] Meshy debris chunks
     game::PreviewFrame latestFrame{};
     game::PresentedView presentedView{};
+    std::unordered_map<std::uint32_t, SmogCursor> smogCursors{}; // [game:smog] per-projectile trail cursor
 
     glm::vec3 quarterAnchorPos{0.0f, 0.0f, 10.0f};
     float aimYaw{0.0f};
@@ -240,6 +251,124 @@ void spawnGroundScorch(const glm::vec3& blastPos, float radius, float strength, 
     g_Runtime.scorch.Spawn(point, normal, radius * falloff, strength * falloff);
 }
 
+// [game:smog] Fog-particle smoke trails (after FerrialDrive's missile smoke: a continuous band from
+// trail points that widens ~age^0.62, fades ~(1-age)^1.45, drifts up and fades in behind the nozzle).
+// Here the band is dense distance-spaced Smoke/Dust sprite puffs from render's procedural sprite array.
+struct SmogStyle
+{
+    float spacing;      // metres between puffs along the path
+    glm::vec3 color;
+    float alpha;
+    float sizeStart;
+    float sizeEnd;
+    float lifeLo;
+    float lifeHi;
+    float hazeEvery;    // every Nth puff also leaves a wide faint haze (0 = never)
+};
+
+SmogStyle smogStyleFor(const game::ShellTrailView& shell)
+{
+    switch (shell.kind)
+    {
+    case game::ProjectileKind::Missile:
+        return {0.45f, {0.94f, 0.93f, 0.91f}, 0.55f, 0.30f, 2.2f, 1.3f, 1.8f, 3.0f};
+    case game::ProjectileKind::MegaShell:
+        return {0.35f, {0.66f, 0.75f, 0.98f}, 0.55f, 0.45f, 2.8f, 1.2f, 1.7f, 2.0f};
+    case game::ProjectileKind::Shell:
+    default:
+        return shell.fromPlayer
+            ? SmogStyle{0.55f, {0.92f, 0.91f, 0.88f}, 0.42f, 0.22f, 1.5f, 0.8f, 1.2f, 0.0f}
+            : SmogStyle{0.55f, {0.50f, 0.46f, 0.44f}, 0.48f, 0.22f, 1.6f, 0.8f, 1.2f, 0.0f};
+    }
+}
+
+void emitSmogTrails(RuntimeState& runtime)
+{
+    auto& particles = runtime.particleFx.System();
+    static std::minstd_rand rng{0xC0FFEEu};
+    const auto rand01 = [] { return std::uniform_real_distribution<float>{0.0f, 1.0f}(rng); };
+    constexpr int kMaxPuffsPerFrame = 24;
+
+    for (auto& [serial, cursor] : runtime.smogCursors)
+        cursor.seen = false;
+    for (const game::ShellTrailView& shell : runtime.latestFrame.shellTrails)
+    {
+        // Head glow (replaces render's EmitShellTrails head billboard).
+        const bool missile = shell.kind == game::ProjectileKind::Missile;
+        const bool mega = shell.kind == game::ProjectileKind::MegaShell;
+        particles.AddBillboard(shell.position, mega ? 1.1f : (missile ? 0.75f : 0.55f),
+            mega ? glm::vec4{0.45f, 0.65f, 1.0f, 1.0f} : glm::vec4{1.0f, 0.75f, 0.35f, 1.0f});
+
+        auto [it, inserted] = runtime.smogCursors.try_emplace(shell.serial);
+        SmogCursor& cursor = it->second;
+        cursor.seen = true;
+        if (inserted)
+        {
+            cursor.lastPos = shell.position;
+            continue;
+        }
+        const SmogStyle style = smogStyleFor(shell);
+        const glm::vec3 delta = shell.position - cursor.lastPos;
+        const float length = glm::length(delta);
+        if (length < style.spacing)
+            continue;
+        const glm::vec3 dir = delta / length;
+        const int count = std::min(static_cast<int>(length / style.spacing), kMaxPuffsPerFrame);
+        for (int i = 1; i <= count; ++i)
+        {
+            const glm::vec3 at = cursor.lastPos + dir * (style.spacing * static_cast<float>(i));
+            cursor.travelled += style.spacing;
+            ++cursor.puffs;
+            // Fade in over the first metres behind the muzzle, like FerrialDrive's smoothstep(0, 48px).
+            const float fadeIn = glm::smoothstep(0.0f, 3.0f, cursor.travelled);
+            render::Particle p{};
+            p.position = at + glm::vec3{rand01() - 0.5f, rand01() - 0.5f, rand01() - 0.5f} * 0.12f;
+            p.velocity = -dir * 0.6f + glm::vec3{rand01() - 0.5f, 0.2f + 0.3f * rand01(), rand01() - 0.5f} * 0.5f;
+            p.colorStart = {style.color, style.alpha * fadeIn};
+            p.colorEnd = {style.color * 0.8f, 0.0f};
+            p.sizeStart = style.sizeStart;
+            p.sizeEnd = style.sizeEnd * (0.85f + 0.3f * rand01());
+            p.maxLife = style.lifeLo + (style.lifeHi - style.lifeLo) * rand01();
+            p.gravity = -0.45f; // drifts up as it ages
+            p.drag = 1.6f;
+            p.rotation = rand01() * 6.2831853f;
+            p.rotationSpeed = (rand01() - 0.5f) * 0.8f;
+            p.blend = render::ParticleBlend::Alpha;
+            p.shape = render::ParticleShape::Smoke;
+            particles.Emit(p);
+            if (style.hazeEvery > 0.0f && cursor.puffs % static_cast<int>(style.hazeEvery) == 0)
+            {
+                render::Particle haze = p;
+                haze.colorStart.a *= 0.35f;
+                haze.sizeStart = style.sizeEnd * 0.6f;
+                haze.sizeEnd = style.sizeEnd * 1.6f;
+                haze.maxLife *= 1.4f;
+                haze.shape = render::ParticleShape::Dust;
+                particles.Emit(haze);
+            }
+            if (missile && (cursor.puffs & 1) == 0)
+            {
+                // Short exhaust flame right behind the missile.
+                render::Particle flame{};
+                flame.position = shell.position - dir * 0.35f;
+                flame.velocity = -dir * 3.0f;
+                flame.colorStart = {1.0f, 0.72f, 0.30f, 0.9f};
+                flame.colorEnd = {1.0f, 0.25f, 0.05f, 0.0f};
+                flame.sizeStart = 0.55f;
+                flame.sizeEnd = 0.15f;
+                flame.maxLife = 0.12f;
+                flame.blend = render::ParticleBlend::Additive;
+                flame.shape = render::ParticleShape::Fire;
+                particles.Emit(flame);
+            }
+        }
+        cursor.lastPos += dir * (style.spacing * static_cast<float>(count));
+        if (count == kMaxPuffsPerFrame)
+            cursor.lastPos = shell.position; // a long hitch: skip ahead instead of back-filling
+    }
+    std::erase_if(runtime.smogCursors, [](const auto& entry) { return !entry.second.seen; });
+}
+
 // Fixed ticks own burst creation. Drawing another camera only reads the resulting pools.
 void updateFrameEffects(float rawDt)
 {
@@ -332,7 +461,8 @@ void updateFrameEffects(float rawDt)
         }
         particles.EmitBurst({kind, event.position, event.direction, event.scale});
     }
-    runtime.particleFx.EmitShellTrails(runtime.latestFrame.shells, scaledDt);
+    // [game:smog] Per-kind fog smoke trails replace render's timed shell smoke (same particle pool).
+    emitSmogTrails(runtime);
     GLFWwindow* window = glfwGetCurrentContext();
     const bool debugDown = runtime.latestFrame.matchOutcome == shared::MatchOutcome::Playing
         && window && glfwGetKey(window, GLFW_KEY_F11) == GLFW_PRESS;
@@ -841,6 +971,15 @@ void Application::Render(const glm::mat4& viewMatrix, const glm::mat4& projectio
     }
 
     // [render:shadow] Light-view depth pass (once per frame on camera 0; restores FBO/viewport).
+    // The dungeon is far larger than one 2048 map can cover sharply, so the shadow box follows the
+    // player (snapped to 2 m steps so shadow edges do not shimmer while driving).
+    if (cameraIdx == 0)
+    {
+        constexpr float kShadowFollowRadius = 72.0f;
+        const glm::vec3 focus = g_Runtime.latestFrame.playerPos;
+        render::MainLightShadow().SetCoverage(
+            {std::round(focus.x * 0.5f) * 2.0f, 1.5f, std::round(focus.z * 0.5f) * 2.0f}, kShadowFollowRadius);
+    }
     if (cameraIdx == 0)
         render::MainLightShadow().RenderDepthPass([](const glm::mat4& lightView, const glm::mat4& lightProjection) {
             g_Runtime.previewRenderer.drawShadowCasters(g_Runtime.latestFrame, lightView, lightProjection);
@@ -867,6 +1006,6 @@ void Application::Render(const glm::mat4& viewMatrix, const glm::mat4& projectio
         const auto& frame = g_Runtime.latestFrame;
         g_Runtime.vignette.Draw(frame.zoomAlphaFade, frame.chargeProgress, frame.canHitEnemy,
             static_cast<int>(m_ScreenSize.x), static_cast<int>(m_ScreenSize.y));
-        g_Runtime.hud.draw(g_Runtime.latestFrame, g_Runtime.presentedView);
+        g_Runtime.hud.draw(g_Runtime.latestFrame, g_Runtime.presentedView, g_Runtime.latestFrame.loop);
     }
 }

@@ -176,7 +176,7 @@ void GameHud::shutdown()
     vboCapacity_ = 0;
 }
 
-void GameHud::draw(const shared::RenderFrameSnapshot& frame, const shared::PresentedView& view)
+void GameHud::draw(const shared::RenderFrameSnapshot& frame, const shared::PresentedView& view, const HudLoopState& loop)
 {
     if (program_ == 0 || vao_ == 0 || !view.valid)
         return;
@@ -265,7 +265,7 @@ void GameHud::draw(const shared::RenderFrameSnapshot& frame, const shared::Prese
         const float panelX = 18.0f;
         const float panelY = 18.0f;
         const float panelW = 276.0f;
-        const float panelH = 108.0f;
+        const float panelH = 160.0f;
         pushRect(panelX, panelY, panelW, panelH, glm::vec4{0.05f, 0.07f, 0.11f, 0.78f});
         pushOutlineRect(panelX, panelY, panelW, panelH, 1.5f, glm::vec4{0.26f, 0.58f, 0.72f, 0.75f});
 
@@ -297,11 +297,25 @@ void GameHud::draw(const shared::RenderFrameSnapshot& frame, const shared::Prese
             9.0f,
             zoomActive ? glm::vec4{1.0f, 0.56f, 0.16f, 0.96f} : glm::vec4{1.0f, 0.84f, 0.22f, 0.95f});
 
+        // Dash gauge (fills while boosting; full = Shift+Space super jump) and blue mega gauge (fills per hit).
+        const float dashRatio = std::clamp(loop.dashGauge, 0.0f, 1.0f);
+        const bool dashReady = dashRatio >= 1.0f;
+        pushText(panelX + 12.0f, panelY + 100.0f, 1.8f, dashReady ? "SUPER!" : "DASH", glm::vec4{1.0f, 0.62f, 0.30f, 0.94f});
+        pushRect(panelX + 92.0f, panelY + 102.0f, panelW - 104.0f, 9.0f, glm::vec4{0.14f, 0.18f, 0.24f, 0.90f});
+        pushRect(panelX + 92.0f, panelY + 102.0f, (panelW - 104.0f) * dashRatio, 9.0f,
+            dashReady ? glm::vec4{1.0f, 0.45f, 0.12f, 1.0f} : glm::vec4{0.92f, 0.52f, 0.22f, 0.92f});
+        const float megaRatio = std::clamp(loop.megaGauge, 0.0f, 1.0f);
+        const bool megaReady = megaRatio >= 1.0f;
+        pushText(panelX + 12.0f, panelY + 126.0f, 1.8f, megaReady ? "MEGA!" : "MEGA", glm::vec4{0.52f, 0.70f, 1.0f, 0.94f});
+        pushRect(panelX + 92.0f, panelY + 128.0f, panelW - 104.0f, 9.0f, glm::vec4{0.14f, 0.18f, 0.24f, 0.90f});
+        pushRect(panelX + 92.0f, panelY + 128.0f, (panelW - 104.0f) * megaRatio, 9.0f,
+            megaReady ? glm::vec4{0.36f, 0.62f, 1.0f, 1.0f} : glm::vec4{0.22f, 0.44f, 0.96f, 0.92f});
+
         // 2. Top-right enemy & time-scale status card.
         const float rightW = 224.0f;
         const float rightX = winW - rightW - 18.0f;
         const float rightY = 18.0f;
-        const float rightH = 74.0f;
+        const float rightH = loop.hasGoal ? 96.0f : 74.0f;
         pushRect(rightX, rightY, rightW, rightH, glm::vec4{0.05f, 0.07f, 0.11f, 0.78f});
         pushOutlineRect(rightX, rightY, rightW, rightH, 1.5f, glm::vec4{0.78f, 0.36f, 0.28f, 0.78f});
         pushText(
@@ -322,6 +336,12 @@ void GameHud::draw(const shared::RenderFrameSnapshot& frame, const shared::Prese
                 18.0f,
                 12.0f,
                 alivePip ? glm::vec4{0.96f, 0.34f, 0.22f, 0.95f} : glm::vec4{0.24f, 0.26f, 0.30f, 0.75f});
+        }
+
+        if (loop.hasGoal)
+        {
+            pushText(rightX + 12.0f, rightY + 60.0f, 1.8f, std::format("FLAG {:.0f}M", loop.goalDistance),
+                glm::vec4{1.0f, 0.86f, 0.30f, 0.95f});
         }
 
         if (frame.trickshot.timeScale < 0.98f)
@@ -474,7 +494,7 @@ void GameHud::draw(const shared::RenderFrameSnapshot& frame, const shared::Prese
         const bool won = frame.matchOutcome == shared::MatchOutcome::Victory;
         const float scale = std::min({1.0f, winW / 540.0f, winH / 260.0f});
         const float bannerW = (isTitle ? 520.0f : 470.0f) * scale;
-        const float bannerH = (isTitle ? 220.0f : 132.0f) * scale;
+        const float bannerH = (isTitle ? 220.0f : 150.0f) * scale;
         const float bannerX = (winW - bannerW) * 0.5f;
         const float bannerY = (winH - bannerH) * 0.5f;
         const glm::vec4 accent = isTitle
@@ -493,16 +513,18 @@ void GameHud::draw(const shared::RenderFrameSnapshot& frame, const shared::Prese
         if (isTitle)
         {
             centerText("CHAOS TANK ARENA", 22.0f, 4.0f, accent);
-            centerText(std::format("DEFEAT ALL {} ENEMY TANKS", frame.totalEnemies), 64.0f, 2.0f, caption);
+            centerText(std::format("REACH THE FLAG OR DEFEAT ALL {} ENEMIES", frame.totalEnemies), 64.0f, 2.0f, caption);
             centerText("WASD MOVE  /  MOUSE AIM", 97.0f, 1.9f, caption);
             centerText("LMB FIRE  /  HOLD RMB TO ZOOM", 118.0f, 1.9f, caption);
-            centerText("SPACE JUMP  /  SHIFT+SPACE LONG JUMP", 139.0f, 1.9f, caption);
+            centerText("SPACE JUMP  /  SHIFT+SPACE SUPER JUMP", 139.0f, 1.9f, caption);
             centerText("ENTER START  /  ESC QUIT", 178.0f, 2.5f, accent);
         }
         else
         {
             centerText(won ? "VICTORY" : "DEFEAT", 24.0f, 4.8f, accent);
-            centerText("ENTER RETRY  /  ESC QUIT", 80.0f, 2.4f, caption);
+            centerText(won ? (loop.goalReached ? "FLAG CAPTURED" : "ALL ENEMIES DEFEATED") : "TANK DESTROYED",
+                72.0f, 2.2f, caption);
+            centerText("ENTER RETRY  /  ESC QUIT", 104.0f, 2.4f, caption);
         }
     }
 

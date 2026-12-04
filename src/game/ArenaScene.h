@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "game/Enemy.h"
+#include "game/GameHud.h"
 #include "game/MapData.h"
 #include "game/Physics.h"
 #include "game/TankEntity.h"
@@ -62,8 +63,22 @@ using shared::PreviewLineItem;
 
 using shared::PreviewTankItem;
 
+// One entry per in-flight projectile, parallel to RenderFrameSnapshot::shells, so main.cpp can
+// give player, enemy, missile and mega rounds distinct smoke trails.
+struct ShellTrailView
+{
+    glm::vec3 position{0.0f};
+    glm::vec3 velocity{0.0f};
+    ProjectileKind kind{ProjectileKind::Shell};
+    bool fromPlayer{false};
+    std::uint32_t serial{0};
+};
+
 struct PreviewFrame : shared::RenderFrameSnapshot
 {
+    // Dash / mega gauges and the flag goal for the HUD.
+    HudLoopState loop{};
+    std::vector<ShellTrailView> shellTrails{};
     // 0..1 strength of the player's own grounded drive input this tick (0 while locked, airborne or idle).
     // Gates the player afterimage so knockback, flips and blasts do not smear the hull.
     float playerDriveInput{0.0f};
@@ -117,8 +132,8 @@ public:
     // Dash (Shift) adds a light world slow-mo (down to 0.82x at full boost) on top of the trickshot slow.
     float timeScale() const
     {
-        const float dashScale = 1.0f - 0.18f * std::clamp(player_.boostBlend(), 0.0f, 1.0f);
-        return std::min(trickshot_.timeScale(), dashScale);
+        // Dash no longer slows the whole game: it slows only the enemies (worldSlow_, see fixedUpdate).
+        return trickshot_.timeScale();
     }
     std::uint32_t totalTargetHits() const { return totalTargetHits_; }
     shared::MatchOutcome matchOutcome() const { return matchOutcome_; }
@@ -207,6 +222,27 @@ private:
     void primeDrum(Drum& drum);
     void updateDrums(float dt);
     void explodeDrum(Drum& drum);
+    // Explosive attacks (drums, missiles, mega shells) launch every tank in range with a comic Blast;
+    // plain shells only knock back (TankEntity::applyHitImpulse).
+    struct ExplosionSpec
+    {
+        glm::vec3 center{0.0f};
+        float radius{8.5f};
+        int damage{45};
+        EntityId ownerId{kInvalidEntityId}; // this tank is not hurt by its own blast
+        float fxScale{0.0f};                // 0 = caller already emitted the effect
+        bool primeDrums{true};
+    };
+    void applyExplosion(const ExplosionSpec& spec);
+    void launchSuperJump(const glm::vec3& aimForwardXZ);
+    ZoomPick autoLockPick(const ZoomPick& raw, const PresentedView& view) const;
+    float dashGauge_{0.0f};
+    float megaGauge_{0.0f};
+    float worldSlow_{1.0f}; // enemy time multiplier while the player dashes
+    std::uint32_t projectileSerial_{0};
+    glm::vec3 goalPos_{0.0f};
+    bool hasGoal_{false};
+    bool goalReached_{false};
     void stepDebris(float dt);
     void resolveArenaContacts();
 
