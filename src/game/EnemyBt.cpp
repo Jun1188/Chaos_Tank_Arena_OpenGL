@@ -162,7 +162,8 @@ const Tree& builtInTree()
             composite(NodeType::Selector, "attack", {
                 leaf(NodeType::Action, "hazard_shot", {{"trigger_radius", 8.0f}, {"aim_dot", 0.955f}}),
                 composite(NodeType::Sequence, "engage", {
-                    leaf(NodeType::Condition, "target_visible", {{"range", 58.0f}, {"memory_sec", 7.5f}}),
+                    leaf(NodeType::Condition, "target_visible", {{"range", 30.0f}, {"fov_deg", 90.0f}, {"alert_fov_deg", 200.0f},
+                        {"alert_range_scale", 1.35f}, {"near_sense", 3.5f}, {"memory_sec", 7.5f}}),
                     leaf(NodeType::Action, "strafe_and_fire", {{"strafe_rate", 1.45f}, {"strafe", 0.65f},
                         {"approach", 0.85f}, {"retreat", -0.65f}, {"far", 26.0f}, {"near", 14.0f}, {"aim_dot", 0.965f}})}),
                 leaf(NodeType::Action, "chase", {{"arrive_dist", 2.4f}})}),

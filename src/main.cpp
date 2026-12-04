@@ -4,6 +4,8 @@
 #include <format>
 #include <limits>
 #include <print>
+#include <random>
+#include <unordered_map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -27,10 +29,29 @@
 #include "render/ShadowMap.h" // [render:shadow]
 #include "render/CameraController.h" // [render:camera] eased zoom-lens blend
 #include "render/Easing.h" // [render:easing] Sinc lens-kick envelope
+#include "render/ScreenVignette.h" // [render:vignette]
+#include "render/ScorchDecals.h" // [render:scorch]
+#include "render/PropDebris.h" // [render:props]
 #include "tmpBoxing/PreviewRenderer.h"
+#include "tmpBoxing/AssetPath.h"
+#include "game/SoundBank.h" // [game:audio] CC0 effects on XAudio2
 
 namespace
 {
+struct SmogCursor
+{
+    glm::vec3 lastPos{0.0f};
+    float travelled{0.0f};
+    int puffs{0};
+    bool seen{false};
+};
+
+struct DeathSmogDebt
+{
+    float pending{0.0f};
+    bool seen{false};
+};
+
 struct RuntimeState
 {
     game::InputBuffer input{};
@@ -41,8 +62,14 @@ struct RuntimeState
     render::Skybox skybox{}; // [render:skybox]
     render::TexturedModelDemo texturedDemo{}; // [render:textured]
     render::Bloom bloom{}; // [render:bloom]
+    render::ScreenVignette vignette{}; // [render:vignette]
+    render::ScorchDecals scorch{}; // [render:scorch]
+    render::PropDebris propDebris{}; // [render:props] Meshy debris chunks
     game::PreviewFrame latestFrame{};
     game::PresentedView presentedView{};
+    std::unordered_map<std::uint32_t, SmogCursor> smogCursors{}; // [game:smog] per-projectile trail cursor
+    std::unordered_map<std::uint32_t, DeathSmogDebt> deathSmogDebt{}; // [game:smog] per dying enemy
+    game::SoundBank sound{}; // [game:audio]
 
     glm::vec3 quarterAnchorPos{0.0f, 0.0f, 10.0f};
     float aimYaw{0.0f};
@@ -79,7 +106,6 @@ struct RuntimeState
     float mainCamFovDeg{45.0f};
     render::ParticleFx particleFx{}; // [render:particles]
     render::DynamicLightPool dynamicLights{}; // [render:dynamiclight]
-    float trailTimer{};
     bool debugBurstHeld{};
     game::LiveLink liveLink{}; // live editor bridge (docs/editor/LIVE_PROTOCOL.md)
     bool livePaused{false};
@@ -90,6 +116,7 @@ struct RuntimeState
     int frameTicks{0};
 
     std::string lastWindowTitle{};
+    float titleRefreshTimer{1.0f}; // seconds since the title was last rebuilt (starts due)
 
     void shutdown()
     {
@@ -101,6 +128,9 @@ struct RuntimeState
         skybox.shutdown(); // [render:skybox]
         texturedDemo.Shutdown(); // [render:textured]
         bloom.Shutdown(); // [render:bloom]
+        vignette.Shutdown(); // [render:vignette]
+        scorch.Shutdown(); // [render:scorch]
+        sound.shutdown(); // [game:audio]
     }
 };
 
@@ -207,32 +237,247 @@ float blastShakeFor(const glm::vec3& blast, const glm::vec3& player)
     return 0.55f * falloff * falloff;
 }
 
+// [render:scorch] Floor/ramp point under p and its surface normal (slope from finite differences).
+void probeGround(const glm::vec3& p, glm::vec3& point, glm::vec3& normal)
+{
+    const auto& scene = g_Runtime.scene;
+    constexpr float kStep = 0.35f;
+    const float dx = scene.groundHeightAt(p + glm::vec3{kStep, 0.0f, 0.0f}) - scene.groundHeightAt(p - glm::vec3{kStep, 0.0f, 0.0f});
+    const float dz = scene.groundHeightAt(p + glm::vec3{0.0f, 0.0f, kStep}) - scene.groundHeightAt(p - glm::vec3{0.0f, 0.0f, kStep});
+    point = {p.x, scene.groundHeightAt(p), p.z};
+    normal = glm::normalize(glm::vec3{-dx / (2.0f * kStep), 1.0f, -dz / (2.0f * kStep)});
+    if (normal.y < 0.7f) // Probe straddled a ramp edge: fall back to flat.
+        normal = {0.0f, 1.0f, 0.0f};
+}
+
+// [render:scorch] Burn mark on the ground below a blast. Weaker and smaller the higher the blast was.
+void spawnGroundScorch(const glm::vec3& blastPos, float radius, float strength, float maxHeight)
+{
+    glm::vec3 point{};
+    glm::vec3 normal{};
+    probeGround(blastPos, point, normal);
+    const float height = blastPos.y - point.y;
+    if (height < -0.5f || height > maxHeight)
+        return;
+    const float falloff = 1.0f - 0.6f * std::clamp(height / maxHeight, 0.0f, 1.0f);
+    g_Runtime.scorch.Spawn(point, normal, radius * falloff, strength * falloff);
+}
+
+// [game:smog] Fog-particle smoke trails (after FerrialDrive's missile smoke: a continuous band from
+// trail points that widens ~age^0.62, fades ~(1-age)^1.45, drifts up and fades in behind the nozzle).
+// Here the band is dense distance-spaced Smoke/Dust sprite puffs from render's procedural sprite array.
+struct SmogStyle
+{
+    float spacing;      // metres between puffs along the path
+    glm::vec3 color;
+    float alpha;
+    float sizeStart;
+    float sizeEnd;
+    float lifeLo;
+    float lifeHi;
+    float hazeEvery;    // every Nth puff also leaves a wide faint haze (0 = never)
+};
+
+SmogStyle smogStyleFor(const game::ShellTrailView& shell)
+{
+    switch (shell.kind)
+    {
+    case game::ProjectileKind::Missile:
+        return {0.45f, {0.94f, 0.93f, 0.91f}, 0.55f, 0.30f, 2.2f, 1.3f, 1.8f, 3.0f};
+    case game::ProjectileKind::MegaShell:
+        return {0.35f, {0.66f, 0.75f, 0.98f}, 0.55f, 0.45f, 2.8f, 1.2f, 1.7f, 2.0f};
+    case game::ProjectileKind::Shell:
+    default:
+        return shell.fromPlayer
+            ? SmogStyle{0.55f, {0.92f, 0.91f, 0.88f}, 0.42f, 0.22f, 1.5f, 0.8f, 1.2f, 0.0f}
+            : SmogStyle{0.55f, {0.50f, 0.46f, 0.44f}, 0.48f, 0.22f, 1.6f, 0.8f, 1.2f, 0.0f};
+    }
+}
+
+void emitSmogTrails(RuntimeState& runtime)
+{
+    auto& particles = runtime.particleFx.System();
+    static std::minstd_rand rng{0xC0FFEEu};
+    const auto rand01 = [] { return std::uniform_real_distribution<float>{0.0f, 1.0f}(rng); };
+    constexpr int kMaxPuffsPerFrame = 24;
+
+    for (auto& [serial, cursor] : runtime.smogCursors)
+        cursor.seen = false;
+    for (const game::ShellTrailView& shell : runtime.latestFrame.shellTrails)
+    {
+        // Head glow (replaces render's EmitShellTrails head billboard).
+        const bool missile = shell.kind == game::ProjectileKind::Missile;
+        const bool mega = shell.kind == game::ProjectileKind::MegaShell;
+        particles.AddBillboard(shell.position, mega ? 1.1f : (missile ? 0.75f : 0.55f),
+            mega ? glm::vec4{0.45f, 0.65f, 1.0f, 1.0f} : glm::vec4{1.0f, 0.75f, 0.35f, 1.0f});
+
+        auto [it, inserted] = runtime.smogCursors.try_emplace(shell.serial);
+        SmogCursor& cursor = it->second;
+        cursor.seen = true;
+        if (inserted)
+        {
+            cursor.lastPos = shell.position;
+            continue;
+        }
+        const SmogStyle style = smogStyleFor(shell);
+        const glm::vec3 delta = shell.position - cursor.lastPos;
+        const float length = glm::length(delta);
+        if (length < style.spacing)
+            continue;
+        const glm::vec3 dir = delta / length;
+        const int count = std::min(static_cast<int>(length / style.spacing), kMaxPuffsPerFrame);
+        for (int i = 1; i <= count; ++i)
+        {
+            const glm::vec3 at = cursor.lastPos + dir * (style.spacing * static_cast<float>(i));
+            cursor.travelled += style.spacing;
+            ++cursor.puffs;
+            // Fade in over the first metres behind the muzzle, like FerrialDrive's smoothstep(0, 48px).
+            const float fadeIn = glm::smoothstep(0.0f, 3.0f, cursor.travelled);
+            render::Particle p{};
+            p.position = at + glm::vec3{rand01() - 0.5f, rand01() - 0.5f, rand01() - 0.5f} * 0.12f;
+            p.velocity = -dir * 0.6f + glm::vec3{rand01() - 0.5f, 0.2f + 0.3f * rand01(), rand01() - 0.5f} * 0.5f;
+            p.colorStart = {style.color, style.alpha * fadeIn};
+            p.colorEnd = {style.color * 0.8f, 0.0f};
+            p.sizeStart = style.sizeStart;
+            p.sizeEnd = style.sizeEnd * (0.85f + 0.3f * rand01());
+            p.maxLife = style.lifeLo + (style.lifeHi - style.lifeLo) * rand01();
+            p.gravity = -0.45f; // drifts up as it ages
+            p.drag = 1.6f;
+            p.rotation = rand01() * 6.2831853f;
+            p.rotationSpeed = (rand01() - 0.5f) * 0.8f;
+            p.blend = render::ParticleBlend::Alpha;
+            p.shape = render::ParticleShape::Smoke;
+            particles.Emit(p);
+            if (style.hazeEvery > 0.0f && cursor.puffs % static_cast<int>(style.hazeEvery) == 0)
+            {
+                render::Particle haze = p;
+                haze.colorStart.a *= 0.35f;
+                haze.sizeStart = style.sizeEnd * 0.6f;
+                haze.sizeEnd = style.sizeEnd * 1.6f;
+                haze.maxLife *= 1.4f;
+                haze.shape = render::ParticleShape::Dust;
+                particles.Emit(haze);
+            }
+            if (missile && (cursor.puffs & 1) == 0)
+            {
+                // Short exhaust flame right behind the missile.
+                render::Particle flame{};
+                flame.position = shell.position - dir * 0.35f;
+                flame.velocity = -dir * 3.0f;
+                flame.colorStart = {1.0f, 0.72f, 0.30f, 0.9f};
+                flame.colorEnd = {1.0f, 0.25f, 0.05f, 0.0f};
+                flame.sizeStart = 0.55f;
+                flame.sizeEnd = 0.15f;
+                flame.maxLife = 0.12f;
+                flame.blend = render::ParticleBlend::Additive;
+                flame.shape = render::ParticleShape::Fire;
+                particles.Emit(flame);
+            }
+        }
+        cursor.lastPos += dir * (style.spacing * static_cast<float>(count));
+        if (count == kMaxPuffsPerFrame)
+            cursor.lastPos = shell.position; // a long hitch: skip ahead instead of back-filling
+    }
+    std::erase_if(runtime.smogCursors, [](const auto& entry) { return !entry.second.seen; });
+}
+
+// [game:smog] Dying enemy: a thick column of smoke that peaks while the wreck is still drawn and
+// thins out after it is hidden, so the tank never pops out of view.
+void emitDeathSmog(RuntimeState& runtime, float frameDt)
+{
+    auto& particles = runtime.particleFx.System();
+    static std::minstd_rand rng{0xD3A7u};
+    const auto rand01 = [] { return std::uniform_real_distribution<float>{0.0f, 1.0f}(rng); };
+    constexpr float kSmogSeconds = 2.4f;
+    for (auto& [id, debt] : runtime.deathSmogDebt)
+        debt.seen = false;
+    for (const auto& smog : runtime.latestFrame.deathSmogs)
+    {
+        auto& debt = runtime.deathSmogDebt[smog.id];
+        debt.seen = true;
+        const float rate = smog.age < 0.3f ? 150.0f : 55.0f * std::max(0.0f, 1.0f - smog.age / kSmogSeconds);
+        debt.pending += rate * frameDt;
+        int count = std::min(static_cast<int>(debt.pending), 14);
+        debt.pending -= static_cast<float>(count);
+        for (int i = 0; i < count; ++i)
+        {
+            const float a = rand01() * 6.2831853f;
+            const float r = 1.6f * std::sqrt(rand01());
+            const glm::vec3 out{std::cos(a), 0.0f, std::sin(a)};
+            render::Particle p{};
+            p.position = smog.position + out * r + glm::vec3{0.0f, 0.2f + 1.6f * rand01(), 0.0f};
+            p.velocity = out * (0.4f + 0.8f * rand01()) + glm::vec3{0.0f, 0.9f + 1.4f * rand01(), 0.0f};
+            const float gray = 0.30f + 0.18f * rand01();
+            p.colorStart = {gray, gray, gray * 1.03f, 0.78f};
+            p.colorEnd = {gray * 0.8f, gray * 0.8f, gray * 0.8f, 0.0f};
+            p.sizeStart = 1.1f + 0.6f * rand01();
+            p.sizeEnd = 4.2f + 1.4f * rand01();
+            p.maxLife = 2.2f + 1.0f * rand01();
+            p.gravity = -0.5f;
+            p.drag = 1.2f;
+            p.rotation = rand01() * 6.2831853f;
+            p.rotationSpeed = (rand01() - 0.5f) * 0.6f;
+            p.blend = render::ParticleBlend::Alpha;
+            p.shape = (i % 3 == 0) ? render::ParticleShape::Dust : render::ParticleShape::Smoke;
+            particles.Emit(p);
+        }
+    }
+    std::erase_if(runtime.deathSmogDebt, [](const auto& entry) { return !entry.second.seen; });
+}
+
 // Fixed ticks own burst creation. Drawing another camera only reads the resulting pools.
 void updateFrameEffects(float rawDt)
 {
     auto& runtime = g_Runtime;
     auto& particles = runtime.particleFx.System();
     const float scaledDt = rawDt * runtime.latestFrame.trickshot.timeScale;
-    particles.Update(scaledDt);
+    runtime.particleFx.Update(scaledDt);
+    runtime.scorch.Update(scaledDt); // [render:scorch]
+    runtime.propDebris.Update(scaledDt, [&scene = runtime.scene](const glm::vec3& p) { return scene.groundHeightAt(p); }); // [render:props]
     runtime.cameraShake.advance(rawDt);
     runtime.lensKickTime += rawDt;
+    // [game:audio] Sound cues from the fixed ticks, heard from the player's position.
+    for (const game::SoundCue& soundCue : runtime.scene.consumeSoundCues())
+        runtime.sound.play(soundCue, runtime.latestFrame.playerPos);
     for (const auto& event : runtime.scene.consumeEffects())
     {
         render::FxKind kind = render::FxKind::ImpactSpark;
         switch (event.kind)
         {
         case shared::FXKind::Fired:
+        {
             kind = render::FxKind::MuzzleFlash;
             runtime.dynamicLights.SpawnMuzzleFlash(event.position);
             if (event.sourceId == runtime.scene.player().id())
                 kickCamera(runtime, 0.0f, 0.35f); // lens kick only: firing is routine
+            // [render:debris] Muzzle blast kicks up dust when the barrel is close to the ground.
+            constexpr float kMuzzleDustHeight = 2.4f;
+            glm::vec3 ground{};
+            glm::vec3 groundNormal{};
+            probeGround(event.position, ground, groundNormal);
+            const float muzzleHeight = event.position.y - ground.y;
+            if (muzzleHeight >= 0.0f && muzzleHeight < kMuzzleDustHeight)
+                particles.EmitBurst({render::FxKind::MuzzleDust, ground, event.direction,
+                    event.scale * (1.0f - 0.5f * muzzleHeight / kMuzzleDustHeight)});
             break;
+        }
         case shared::FXKind::Takeoff:
             kickCamera(runtime, 0.22f * event.scale, 0.30f);
+            if (event.sourceId == runtime.scene.player().id())
+                runtime.previewRenderer.notifyPlayerTakeoff(); // [render:jumpblur]
+            spawnGroundScorch(event.position, 1.4f * event.scale, 0.8f, 3.0f); // [render:scorch]
             [[fallthrough]];
         case shared::FXKind::HitTank:
             if (event.kind == shared::FXKind::HitTank && event.targetId == runtime.scene.player().id())
                 kickCamera(runtime, 0.60f, 0.55f); // the big one: the player got hit
+            if (event.kind == shared::FXKind::HitTank)
+            {
+                particles.EmitBurst({render::FxKind::MetalShards, event.position, event.direction, event.scale}); // [render:debris]
+                runtime.propDebris.Spawn({.mesh = render::PropMesh::DebrisMetal, .origin = event.position,
+                    .direction = event.direction, .count = 2, .sizeMin = 0.12f, .sizeMax = 0.22f,
+                    .speedMin = 3.0f, .speedMax = 6.0f, .spread = 0.7f}); // [render:props]
+                spawnGroundScorch(event.position, 1.1f * event.scale, 0.7f, 1.8f); // [render:scorch]
+            }
             [[fallthrough]];
         case shared::FXKind::Explosion:
             if (event.kind == shared::FXKind::Explosion)
@@ -240,26 +485,44 @@ void updateFrameEffects(float rawDt)
             kind = render::FxKind::Explosion;
             runtime.dynamicLights.SpawnExplosion(event.position);
             break;
+        case shared::FXKind::DrumExplosion:
+        {
+            kind = render::FxKind::DrumExplosion;
+            runtime.dynamicLights.SpawnDrumExplosion(event.position);
+            spawnGroundScorch(event.position, 2.6f * event.scale, 1.0f, 3.0f); // [render:scorch]
+            // Barrel planks/plates come from the game (ArenaScene::explodeDrum debris), not render::PropDebris.
+            // Shake fades out with distance from the player (none beyond 25 m).
+            const float distance = glm::distance(event.position, runtime.latestFrame.playerPos);
+            const float falloff = glm::clamp(1.0f - distance / 25.0f, 0.0f, 1.0f);
+            if (falloff > 0.0f)
+                kickCamera(runtime, 0.5f * falloff, 0.0f);
+            break;
+        }
         case shared::FXKind::Landing:
             kind = render::FxKind::Dust;
             // Landing events are only emitted for hard slams (descent > 7.5 m/s).
             if (event.sourceId == runtime.scene.player().id())
                 kickCamera(runtime, 0.25f, 0.20f);
             break;
-        case shared::FXKind::Impact: break;
+        case shared::FXKind::Impact:
+            // [render:debris] Chunks off the hit surface. [render:scorch] Burn mark only on static
+            // world surfaces (walls, floor, ramps); movable props would leave a floating decal.
+            particles.EmitBurst({render::FxKind::ImpactDebris, event.position, event.direction, event.scale});
+            if (event.targetId == game::kInvalidEntityId)
+            {
+                runtime.scorch.Spawn(event.position, event.direction, 0.95f * event.scale, 1.0f);
+                // [render:props] Concrete chips off static walls, floor and ramps.
+                runtime.propDebris.Spawn({.mesh = render::PropMesh::DebrisConcrete, .origin = event.position,
+                    .direction = event.direction, .count = 3, .sizeMin = 0.10f * event.scale, .sizeMax = 0.22f * event.scale,
+                    .speedMin = 3.0f, .speedMax = 6.5f, .spread = 0.75f});
+            }
+            break;
         }
         particles.EmitBurst({kind, event.position, event.direction, event.scale});
     }
-    runtime.trailTimer += scaledDt;
-    const bool emitSmoke = runtime.trailTimer >= 0.015f;
-    if (emitSmoke)
-        runtime.trailTimer = std::fmod(runtime.trailTimer, 0.015f);
-    for (const auto& shell : runtime.latestFrame.shells)
-    {
-        particles.AddBillboard(shell.position, 0.55f, {1, 0.8f, 0.4f, 1});
-        if (emitSmoke)
-            particles.EmitBurst({render::FxKind::Smoke, shell.position, -shell.velocity, 1.0f});
-    }
+    // [game:smog] Per-kind fog smoke trails replace render's timed shell smoke (same particle pool).
+    emitSmogTrails(runtime);
+    emitDeathSmog(runtime, scaledDt);
     GLFWwindow* window = glfwGetCurrentContext();
     const bool debugDown = runtime.latestFrame.matchOutcome == shared::MatchOutcome::Playing
         && window && glfwGetKey(window, GLFW_KEY_F11) == GLFW_PRESS;
@@ -450,6 +713,7 @@ void Application::OnInit()
     });
 
     g_Runtime.previewRenderer.init();
+    g_Runtime.previewRenderer.setPropDebris(&g_Runtime.propDebris); // [render:props]
     g_Runtime.hud.init();
     g_Runtime.particleFx.Init(); // [render:particles]
     render::MainLightShadow().Init(2048); // [render:shadow] 2048 depth map covering the whole arena.
@@ -458,6 +722,9 @@ void Application::OnInit()
     g_Runtime.skybox.init(); // [render:skybox]
     g_Runtime.texturedDemo.Init(); // [render:textured]
     g_Runtime.bloom.Init(static_cast<int>(m_ScreenSize.x), static_cast<int>(m_ScreenSize.y)); // [render:bloom]
+    g_Runtime.vignette.Init(); // [render:vignette]
+    g_Runtime.scorch.Init(); // [render:scorch]
+    g_Runtime.sound.init([](std::string_view path) { return tmpBoxing::resolveRepoPath(path); }); // [game:audio]
     g_Runtime.input.reset();
     g_Runtime.timeManager.reset();
     g_Runtime.scene.reset(shared::MatchOutcome::Title);
@@ -634,10 +901,11 @@ void Application::Update()
         {
             g_Runtime.input.reset();
             g_Runtime.timeManager.reset();
-            g_Runtime.trailTimer = 0.0f;
             g_Runtime.presentedView.valid = false;
             g_Runtime.dynamicLights.Clear(); // [render:dynamiclight]
             g_Runtime.particleFx.Reset();
+            g_Runtime.scorch.Clear(); // [render:scorch]
+            g_Runtime.propDebris.Clear(); // [render:props]
             g_Runtime.previewRenderer.clearPlayerMotion(); // [render:particles]
             if (!m_Cameras.empty())
                 resetArenaCamera(m_Cameras[0]);
@@ -711,6 +979,12 @@ void Application::Update()
         presentArenaCamera(m_Cameras[0], renderAlpha, clampedRawDt);
     serviceLiveEditor(deltaTime * 1000.0f);
 
+    // Rebuilding the title (std::format) and SetWindowText cost a little every frame, and zoom FOV/time
+    // scale change every frame while aiming, so the title refreshes at most 4 times per second.
+    g_Runtime.titleRefreshTimer += clampedRawDt;
+    if (g_Runtime.titleRefreshTimer < 0.25f)
+        return;
+    g_Runtime.titleRefreshTimer = 0.0f;
     const auto& ts = g_Runtime.latestFrame.trickshot;
     const std::string_view outcomeLabel =
         (g_Runtime.latestFrame.matchOutcome == shared::MatchOutcome::Victory) ? "VICTORY"
@@ -764,6 +1038,15 @@ void Application::Render(const glm::mat4& viewMatrix, const glm::mat4& projectio
     }
 
     // [render:shadow] Light-view depth pass (once per frame on camera 0; restores FBO/viewport).
+    // The dungeon is far larger than one 2048 map can cover sharply, so the shadow box follows the
+    // player (snapped to 2 m steps so shadow edges do not shimmer while driving).
+    if (cameraIdx == 0)
+    {
+        constexpr float kShadowFollowRadius = 72.0f;
+        const glm::vec3 focus = g_Runtime.latestFrame.playerPos;
+        render::MainLightShadow().SetCoverage(
+            {std::round(focus.x * 0.5f) * 2.0f, 1.5f, std::round(focus.z * 0.5f) * 2.0f}, kShadowFollowRadius);
+    }
     if (cameraIdx == 0)
         render::MainLightShadow().RenderDepthPass([](const glm::mat4& lightView, const glm::mat4& lightProjection) {
             g_Runtime.previewRenderer.drawShadowCasters(g_Runtime.latestFrame, lightView, lightProjection);
@@ -775,6 +1058,8 @@ void Application::Render(const glm::mat4& viewMatrix, const glm::mat4& projectio
     g_Runtime.previewRenderer.draw(g_Runtime.latestFrame, viewMatrix, projectionMatrix);
     if (g_Runtime.liveWireframe)
         glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    if (!g_Runtime.liveWireframe)
+        g_Runtime.scorch.Draw(viewMatrix, projectionMatrix); // [render:scorch] After opaque, before particles.
     if (g_Runtime.latestFrame.debugOverlay)
         g_Runtime.texturedDemo.Draw(viewMatrix, projectionMatrix); // [render:textured] multi-texture test cube
     if (g_Runtime.liveParticles)
@@ -784,6 +1069,10 @@ void Application::Render(const glm::mat4& viewMatrix, const glm::mat4& projectio
     if (cameraIdx == static_cast<int>(m_Cameras.size()) - 1)
     {
         g_Runtime.bloom.EndFrame();
-        g_Runtime.hud.draw(g_Runtime.latestFrame, g_Runtime.presentedView);
+        // [render:vignette] Over the final image (bloom on or off), under the HUD.
+        const auto& frame = g_Runtime.latestFrame;
+        g_Runtime.vignette.Draw(frame.zoomAlphaFade, frame.chargeProgress, frame.canHitEnemy,
+            static_cast<int>(m_ScreenSize.x), static_cast<int>(m_ScreenSize.y));
+        g_Runtime.hud.draw(g_Runtime.latestFrame, g_Runtime.presentedView, g_Runtime.latestFrame.loop);
     }
 }

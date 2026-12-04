@@ -140,7 +140,8 @@ struct ShellView
     glm::vec3 velocity{};
 };
 
-enum class FXKind { Fired, HitTank, Impact, Explosion, Landing, Takeoff };
+// New kinds go at the end so existing values keep their order.
+enum class FXKind { Fired, HitTank, Impact, Explosion, Landing, Takeoff, DrumExplosion };
 
 enum class MatchOutcome : std::uint8_t
 {

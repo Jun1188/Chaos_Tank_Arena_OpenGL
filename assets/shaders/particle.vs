@@ -8,7 +8,7 @@ layout (location = 0) in vec2 a_Corner;   // -0.5 .. 0.5
 // per-instance (one particle)
 layout (location = 1) in vec4 i_PosSize;  // xyz = world position, w = size
 layout (location = 2) in vec4 i_Color;
-layout (location = 3) in vec2 i_RotShape; // x = rotation (rad), y = shape id
+layout (location = 3) in vec2 i_RotShape; // x = rotation (rad), y = shape id = sprite layer
 
 uniform mat4 view;
 uniform mat4 projection;
@@ -30,7 +30,7 @@ void main()
     vec3 worldPos = i_PosSize.xyz + camRight * corner.x + camUp * corner.y;
     gl_Position = projection * view * vec4(worldPos, 1.0);
 
-    v_Uv = a_Corner * 2.0; // -1 .. 1
+    v_Uv = a_Corner + 0.5; // 0 .. 1, texture space of the sprite layer
     v_Color = i_Color;
     v_Shape = i_RotShape.y;
 }

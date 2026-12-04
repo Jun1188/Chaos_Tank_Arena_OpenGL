@@ -1,6 +1,8 @@
 ﻿#pragma once
 
 #include "game/Enemy.h"
+#include "game/GameHud.h"
+#include "game/SoundBank.h"
 #include "game/MapData.h"
 #include "game/Physics.h"
 #include "game/TankEntity.h"
@@ -62,8 +64,30 @@ using shared::PreviewLineItem;
 
 using shared::PreviewTankItem;
 
+// One entry per in-flight projectile, parallel to RenderFrameSnapshot::shells, so main.cpp can
+// give player, enemy, missile and mega rounds distinct smoke trails.
+struct ShellTrailView
+{
+    glm::vec3 position{0.0f};
+    glm::vec3 velocity{0.0f};
+    ProjectileKind kind{ProjectileKind::Shell};
+    bool fromPlayer{false};
+    std::uint32_t serial{0};
+};
+
 struct PreviewFrame : shared::RenderFrameSnapshot
 {
+    // Dash / mega gauges and the flag goal for the HUD.
+    HudLoopState loop{};
+    std::vector<ShellTrailView> shellTrails{};
+    // Dying enemies: main.cpp keeps pouring smoke here so the wreck vanishes inside it.
+    struct DeathSmogView
+    {
+        glm::vec3 position{0.0f};
+        float age{0.0f};
+        std::uint32_t id{0};
+    };
+    std::vector<DeathSmogView> deathSmogs{};
     // 0..1 strength of the player's own grounded drive input this tick (0 while locked, airborne or idle).
     // Gates the player afterimage so knockback, flips and blasts do not smear the hull.
     float playerDriveInput{0.0f};
@@ -117,19 +141,28 @@ public:
     // Dash (Shift) adds a light world slow-mo (down to 0.82x at full boost) on top of the trickshot slow.
     float timeScale() const
     {
-        const float dashScale = 1.0f - 0.18f * std::clamp(player_.boostBlend(), 0.0f, 1.0f);
-        return std::min(trickshot_.timeScale(), dashScale);
+        // Dash no longer slows the whole game: it slows only the enemies (worldSlow_, see fixedUpdate).
+        return trickshot_.timeScale();
     }
     std::uint32_t totalTargetHits() const { return totalTargetHits_; }
     shared::MatchOutcome matchOutcome() const { return matchOutcome_; }
     bool debugOverlay() const { return debugOverlay_; }
     glm::vec2 mapHalfExtents() const { return {floorBox_.halfExtents.x, floorBox_.halfExtents.z}; }
+    // Floor or ramp deck height under a point (read-only; render uses it to place ground scorch marks).
+    float groundHeightAt(const glm::vec3& position) const { return surfaceHeight(position); }
     glm::vec3 boundFollowEye(glm::vec3 eye, const glm::vec3& playerPos) const;
     glm::vec3 fitCamera(const glm::vec3& anchor, const glm::vec3& desired, float& armLength, float dt,
         float wideWeight = 0.0f) const;
     glm::vec3 constrainCameraLook(const glm::vec3& eye, const glm::vec3& target, const glm::vec3& fallback) const;
 
     std::vector<shared::FXEvent> consumeEffects();
+    // Sound cues queued during fixed ticks since the last call (played by main.cpp).
+    std::vector<SoundCue> consumeSoundCues()
+    {
+        std::vector<SoundCue> cues;
+        cues.swap(soundCues_);
+        return cues;
+    }
     void clearFrameHits() { frameHits_.clear(); }
 
     // Live editor object management (docs/editor/LIVE_PROTOCOL.md). Call between fixed ticks.
@@ -205,6 +238,38 @@ private:
     void primeDrum(Drum& drum);
     void updateDrums(float dt);
     void explodeDrum(Drum& drum);
+    // Explosive attacks (drums, missiles, mega shells) launch every tank in range with a comic Blast;
+    // plain shells only knock back (TankEntity::applyHitImpulse).
+    struct ExplosionSpec
+    {
+        glm::vec3 center{0.0f};
+        float radius{8.5f};
+        int damage{45};
+        EntityId ownerId{kInvalidEntityId}; // this tank is not hurt by its own blast
+        float fxScale{0.0f};                // 0 = caller already emitted the effect
+        bool primeDrums{true};
+    };
+    void applyExplosion(const ExplosionSpec& spec);
+    // Shift+LMB (not zoomed) with a full dash gauge: homing missiles at the nearest enemies.
+    void fireMissileSalvo(const glm::vec3& aimForwardXZ);
+    // Shift+Space: blast behind the hull, fast forward shove, full dash charge.
+    void launchExplosiveDash(const glm::vec3& aimForwardXZ);
+    void checkDashImpacts();
+    float explosiveDashCooldown_{0.0f};
+    std::vector<SoundCue> soundCues_{};
+    void cue(SoundId id, const glm::vec3& position, float volume = 1.0f, float pitch = 1.0f)
+    {
+        if (soundCues_.size() < 64)
+            soundCues_.push_back({id, position, volume, pitch});
+    }
+    ZoomPick autoLockPick(const ZoomPick& raw, const PresentedView& view) const;
+    float dashGauge_{0.0f};
+    float megaGauge_{0.0f};
+    float worldSlow_{1.0f}; // enemy time multiplier while the player dashes
+    std::uint32_t projectileSerial_{0};
+    glm::vec3 goalPos_{0.0f};
+    bool hasGoal_{false};
+    bool goalReached_{false};
     void stepDebris(float dt);
     void resolveArenaContacts();
 

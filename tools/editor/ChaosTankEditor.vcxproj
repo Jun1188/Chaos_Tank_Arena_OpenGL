@@ -53,6 +53,7 @@
     <ClCompile Include="src\main.cpp" />
     <ClCompile Include="src\LiveClient.cpp" />
     <ClCompile Include="src\PerfPanel.cpp" />
+    <ClCompile Include="src\PerfWarnings.cpp" />
     <ClCompile Include="src\RenderDebugPanel.cpp" />
     <ClCompile Include="src\ParamsPanel.cpp" />
     <ClCompile Include="src\CurvesPanel.cpp" />
@@ -70,6 +71,8 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\LiveClient.h" />
+    <ClInclude Include="src\PerfWarnings.h" />
+    <ClInclude Include="src\RepoRoot.h" />
     <ClInclude Include="src\Panels.h" />
     <ClInclude Include="..\..\src\game\MiniJson.h" />
     <ClInclude Include="..\..\src\game\LiveTuning.h" />

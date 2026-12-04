@@ -6,6 +6,16 @@
 
 namespace game
 {
+// Game-loop HUD values that are not part of the shared render snapshot.
+struct HudLoopState
+{
+    float dashGauge{0.0f}; // 0..1, full = Shift+Space super jump ready
+    float megaGauge{0.0f}; // 0..1, full = next shot is a mega shell
+    bool hasGoal{false};
+    float goalDistance{0.0f};
+    bool goalReached{false};
+};
+
 class GameHud
 {
 public:
@@ -15,7 +25,7 @@ public:
     GameHud& operator=(const GameHud&) = delete;
 
     bool init();
-    void draw(const shared::RenderFrameSnapshot& frame, const shared::PresentedView& view);
+    void draw(const shared::RenderFrameSnapshot& frame, const shared::PresentedView& view, const HudLoopState& loop = {});
     void shutdown();
 
 private:

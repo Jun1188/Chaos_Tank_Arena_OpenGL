@@ -28,11 +28,11 @@ struct TrickshotConfig
     float minHeightH{1.6f};
     float maxRadiusR{12.5f};
     float airborneMildSlowScale{0.55f};
-    float slowTimeScale{0.32f};
+    float slowTimeScale{0.18f};
     float lmbZoomHoldThresholdSec{1.2f};
     float transitionInDurationSec{0.34f};
     float transitionOutDurationSec{0.32f};
-    float subFovDeg{34.0f};
+    float subFovDeg{22.0f};
     float maxAimYawRad{0.42f};
     float maxAimPitchRad{0.32f};
     float aimSensitivityRadPerPx{0.0028f};

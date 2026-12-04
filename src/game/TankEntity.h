@@ -67,6 +67,15 @@ TankSpec makeHoverEnemySpec();
 
 using shared::TankPose;
 
+// Shell: plain cannon round, knockback only. Missile: super-jump homing round. MegaShell: blue-gauge round.
+// Missile and MegaShell explode on contact or expiry (ArenaScene::applyExplosion -> comic Blast launch).
+enum class ProjectileKind : std::uint8_t
+{
+    Shell = 0,
+    Missile,
+    MegaShell,
+};
+
 struct Projectile
 {
     EntityId ownerId{kInvalidEntityId};
@@ -76,13 +85,18 @@ struct Projectile
     float remainingLife{0.0f};
     int damage{25};
     bool pendingRemoval{false};
+    ProjectileKind kind{ProjectileKind::Shell};
+    EntityId homingTarget{kInvalidEntityId}; // Missile only.
+    float blastRadius{0.0f};                 // Missile / MegaShell only.
+    std::uint32_t serial{0};                 // unique per shot: render tracks each smoke trail by it
 };
 
 enum class ComicImpact : std::uint8_t
 {
     Hit = 0, // shell impact: fast backward tumbles along the shell path
     Fire,    // own cannon recoil: a quick back-flip hop
-    Blast,   // explosion: tall launch with twisting spins
+    Blast,     // explosion: tall launch with twisting spins
+    SuperJump, // dash-gauge super jump: forward flips, air control kept
 };
 
 class TankEntity
@@ -105,7 +119,17 @@ public:
     // Editor move: place the hull on new ground, keep HP, facing and turret; clear motion and air state.
     void teleport(const glm::vec3& groundPos);
     void triggerExplosionJump(const glm::vec3& horizontalDirXZ, bool enhanced = false);
+    // Shift+Space: a blast behind the hull shoves it forward along the ground and fills the dash charge,
+    // so holding Shift keeps the top speed.
+    void triggerExplosiveDash(const glm::vec3& dirXZ);
+    // Holding Shift while driving builds dash charge (0..1) that keeps raising the top speed.
+    float dashCharge() const { return dashCharge_; }
+    // Ends the charge. stunSeconds > 0 also stops the hull and ignores drive input for that long
+    // (hitting a wall); 0 only clears the charge (a ram already launched the hull).
+    void haltDash(float stunSeconds);
     void applyFireRecoil(const glm::vec3& fireForward);
+    // Normal (non-explosive) shell hit: knockback only (push + small hop, no spin). Explosions use
+    // applyComicLaunch(ComicImpact::Blast, ...) instead.
     void applyHitImpulse(const glm::vec3& hitPoint, const glm::vec3& impulseDir);
     void applyBlastVelocity(const glm::vec3& deltaVelocity);
     // Exaggerated cartoon knockback (ragdoll-sandbox style): a big arc away from the source while the
@@ -198,6 +222,8 @@ private:
     float driveBasisYaw_{0.0f};
     glm::vec3 recoilSlideVelXZ_{0.0f};
     float boostBlend_{0.0f};
+    float dashCharge_{0.0f};
+    float dashHalt_{0.0f};
     float launchLock_{0.0f};
     bool comicFlight_{false};
     glm::vec3 comicSpinAxisLocal_{1.0f, 0.0f, 0.0f};

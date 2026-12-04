@@ -1,23 +1,24 @@
 #version 460 core
 
-in vec2 v_Uv;
+// Billboard particle. The sprite comes from a texture array generated in C++ (ParticleTextures.cpp),
+// one layer per ParticleShape. Comments are ASCII on purpose: some GLSL drivers reject non-ASCII text.
+
+in vec2 v_Uv;          // 0 .. 1
 in vec4 v_Color;
-flat in float v_Shape;
+flat in float v_Shape; // layer index
+
+uniform sampler2DArray spriteAtlas;
 
 out vec4 FragColor;
 
 void main()
 {
-    float d = length(v_Uv);
-    if (d > 1.0)
-        discard;
+    vec4 sprite = texture(spriteAtlas, vec3(v_Uv, v_Shape));
+    float a = v_Color.a * sprite.a;
+    if (a < 1.0 / 255.0)
+        discard; // Fully transparent texel: skip the blend.
 
-    // Procedural shape, no texture. To use a texture atlas later, sample it here.
-    float a;
-    if (v_Shape < 0.5)
-        a = pow(1.0 - d, 2.0);              // Glow: bright center (fire, sparks)
-    else
-        a = 1.0 - smoothstep(0.35, 1.0, d); // Puff: soft disc (smoke, dust)
-
-    FragColor = vec4(v_Color.rgb, v_Color.a * a);
+    // Sprite rgb is a brightness/shading mask, the particle color is the tint.
+    // Additive (fire/sparks) and Alpha (smoke/dust) differ only in glBlendFunc, set by ParticleSystem::Draw.
+    FragColor = vec4(v_Color.rgb * sprite.rgb, a);
 }

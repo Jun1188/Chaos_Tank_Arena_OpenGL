@@ -118,7 +118,7 @@
 | 종류 | 키 | params(기본값) |
 |---|---|---|
 | check | `tilted_or_airborne` | `up_y_min` 0.88, `hold_sec` 0.25 (첫 노드 값이 회복 유지 시간에도 쓰인다) |
-| check | `target_visible` | `range` 58, `memory_sec` 7.5 (보이면 마지막 위치를 기억) |
+| check | `target_visible` | `range` 30, `fov_deg` 90, `alert_fov_deg` 200, `alert_range_scale` 1.35, `near_sense` 3.5, `memory_sec` 7.5 (시야각·거리 안에서 벽에 가리지 않을 때만 감지, 피격 시 경계 상태로 넓힘, 보이면 마지막 위치를 기억) |
 | check | `target_alive` | – |
 | action | `halt` | – (Recovery) |
 | action | `hazard_shot` | `trigger_radius` 8, `aim_dot` 0.955 (플레이어 근처 드럼이 조준선에 있을 때만 성공) |

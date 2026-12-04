@@ -6,6 +6,7 @@
   -->
   <ItemGroup>
     <ClCompile Include="$(MSBuildThisFileDirectory)ArenaScene.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)SoundBank.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Enemy.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)EnemyBt.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)GameHud.cpp" />
@@ -30,5 +31,7 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)TankEntity.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)TimeManager.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)TrickshotController.h" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)CombatLog.h" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)SoundBank.h" />
   </ItemGroup>
 </Project>

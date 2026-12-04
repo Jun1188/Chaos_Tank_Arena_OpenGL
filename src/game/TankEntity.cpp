@@ -13,6 +13,10 @@ namespace
 constexpr float kBarrelReturnSeconds = 0.26f;
 constexpr float kBarrelTravel = 0.55f;
 constexpr float kMaxAirRiseSpeed = 17.5f;
+constexpr float kDashChargeSeconds = 2.2f;     // holding Shift this long reaches full dash charge
+constexpr float kDashChargeSpeedBonus = 1.1f;  // full charge = boosted speed x 2.1 (~51 m/s)
+constexpr float kExplosiveDashSpeed = 26.0f;   // Shift+Space shove on top of the drive speed
+constexpr float kMaxGroundSpeed = 60.0f;
 
 float smoothProgress(float t)
 {
@@ -238,6 +242,8 @@ void TankEntity::reset(EntityId id, const glm::vec3& groundPos, float bodyYawRad
     recoilSlideVelXZ_ = glm::vec3{0.0f};
     driveTiltLocked_ = false;
     boostBlend_ = 0.0f;
+    dashCharge_ = 0.0f;
+    dashHalt_ = 0.0f;
     launchLock_ = 0.0f;
     comicFlight_ = false;
     comicSpinRemaining_ = comicSpinTotal_ = comicSpinRate_ = 0.0f;
@@ -361,6 +367,34 @@ void TankEntity::triggerExplosionJump(const glm::vec3& horizontalDirXZ, bool enh
     tookOffThisTick_ = true;
 }
 
+void TankEntity::triggerExplosiveDash(const glm::vec3& dirXZ)
+{
+    if (!alive() || curr_.airborne)
+        return;
+    glm::vec3 dir{dirXZ.x, 0.0f, dirXZ.z};
+    const float len = glm::length(dir);
+    dir = len > 1e-4f ? dir / len : glm::vec3{-std::sin(curr_.bodyYaw), 0.0f, -std::cos(curr_.bodyYaw)};
+    // The slide term decays over ~0.3 s on top of the boosted drive speed.
+    recoilSlideVelXZ_ = dir * kExplosiveDashSpeed;
+    dashCharge_ = 1.0f;
+    dashHalt_ = 0.0f;
+    boostBlend_ = 1.0f;
+    curr_.bodyYaw = std::atan2(-dir.x, -dir.z);
+}
+
+void TankEntity::haltDash(float stunSeconds)
+{
+    dashCharge_ = 0.0f;
+    recoilSlideVelXZ_ = glm::vec3{0.0f};
+    if (stunSeconds > 0.0f)
+    {
+        dashHalt_ = stunSeconds;
+        boostBlend_ = 0.0f;
+        curr_.velocity.x = 0.0f;
+        curr_.velocity.z = 0.0f;
+    }
+}
+
 void TankEntity::applyFireRecoil(const glm::vec3& fireForward)
 {
     if (!alive())
@@ -418,21 +452,16 @@ void TankEntity::applyHitImpulse(const glm::vec3& hitPoint, const glm::vec3& imp
     const float len = glm::length(dir);
     dir = (len > 1e-4f) ? (dir / len) : glm::vec3{0.0f, 0.0f, -1.0f};
 
-    if (spec_.comicManeuvers)
-    {
-        // Player: a big readable arc backward along the shell path instead of a lever-driven wobble.
-        applyComicLaunch(ComicImpact::Hit, dir);
-        return;
-    }
-
-    const OBB body = evaluatePose().bodyOBB;
-    // A hit on the player's centerline still rocks the suspension.
-    const glm::vec3 leverPoint = hitPoint + body.axes[1] * (spec_.comicManeuvers ? 0.22f : 0.0f);
-    Physics::applyImpulseAt(body, 1.0f, leverPoint, dir * 21.0f, curr_.velocity, curr_.angularVel);
-    curr_.velocity.y = std::min(kMaxAirRiseSpeed, curr_.velocity.y + 10.5f);
-    const float spinSpeed = glm::length(curr_.angularVel);
-    if (spinSpeed > 20.0f)
-        curr_.angularVel *= 20.0f / spinSpeed;
+    (void)hitPoint;
+    // Normal shells only knock back: a shove along the shell path plus a short hop, no tumble.
+    const glm::vec3 pushXZ = glm::length(glm::vec2{dir.x, dir.z}) > 1e-4f
+        ? glm::normalize(glm::vec3{dir.x, 0.0f, dir.z})
+        : glm::vec3{std::sin(curr_.bodyYaw), 0.0f, std::cos(curr_.bodyYaw)};
+    const glm::vec3 carry = contactVelocity() * 0.4f;
+    curr_.velocity = glm::vec3{carry.x, std::max(carry.y, 0.0f), carry.z} + pushXZ * 9.0f
+        + glm::vec3{0.0f, 4.2f, 0.0f};
+    curr_.angularVel = glm::vec3{0.0f};
+    comicSpinRemaining_ = 0.0f;
     beginAirborneImpact();
 }
 
@@ -477,22 +506,29 @@ void TankEntity::applyComicLaunch(ComicImpact impact, const glm::vec3& awayDir, 
     switch (impact)
     {
     case ComicImpact::Hit:
-        horizontalSpeed = 17.0f * power;
-        upSpeed = 15.5f * power;
-        turns = power > 0.75f ? 3.0f : 2.0f;
+        horizontalSpeed = 18.0f * power;
+        upSpeed = 16.0f * power;
+        turns = power > 0.75f ? 5.0f : 4.0f;
         lockSeconds = 0.9f;
         break;
     case ComicImpact::Fire:
         horizontalSpeed = 9.5f * power;
-        upSpeed = 11.0f * power;
-        turns = 1.0f;
+        upSpeed = 11.5f * power;
+        turns = 2.0f;
         lockSeconds = 0.45f;
+        break;
+    case ComicImpact::SuperJump:
+        horizontalSpeed = 16.0f * power;
+        upSpeed = 17.5f;
+        turns = 3.0f;
+        lockSeconds = 0.0f; // the player keeps air control during a super jump
+        axisWorld = glm::normalize(axisWorld + glm::vec3{0.0f, 0.25f, 0.0f});
         break;
     case ComicImpact::Blast:
     {
-        horizontalSpeed = 14.0f * power;
+        horizontalSpeed = 15.0f * power;
         upSpeed = 17.5f * power;
-        turns = power > 0.8f ? 4.0f : 3.0f;
+        turns = power > 0.8f ? 7.0f : 5.0f;
         lockSeconds = 1.0f;
         // Twist: blend in a yaw spin and a random lean so blasts read as a wild corkscrew.
         std::uniform_real_distribution<float> lean(-0.35f, 0.35f);
@@ -512,9 +548,10 @@ void TankEntity::applyComicLaunch(ComicImpact impact, const glm::vec3& awayDir, 
     const float flightTime = std::max(0.45f, rise / spec_.gravity * 1.86f);
     comicSpinAxisLocal_ = glm::normalize(glm::inverse(curr_.bodyRot) * axisWorld);
     comicSpinTotal_ = comicSpinRemaining_ = turns * glm::two_pi<float>();
-    comicSpinRate_ = std::clamp(comicSpinTotal_ / (flightTime * 0.75f), 8.0f, 30.0f);
+    comicSpinRate_ = std::clamp(comicSpinTotal_ / (flightTime * 0.7f), 12.0f, 55.0f);
     launchLock_ = std::max(launchLock_, lockSeconds);
     comicFlight_ = true;
+    dashCharge_ = 0.0f; // any comic launch ends a charge dash
 }
 
 // Wall ride: while flying from a comic launch, steering into a wall sticks the hull to it and
@@ -683,9 +720,30 @@ void TankEntity::applyDrive(
     }
     const bool launchLocked = curr_.airborne && launchLock_ > 0.0f;
 
+    // Dash charge: grows while Shift is held and the hull is driven, raising the top speed each second.
+    // Releasing Shift or the drive input drops it; a wall hit stops the hull for a moment (haltDash).
+    dashHalt_ = std::max(0.0f, dashHalt_ - dt);
+    if (dashHalt_ > 0.0f)
+    {
+        moveForwardInput = 0.0f;
+        moveRightInput = 0.0f;
+        boostActive = false;
+    }
+    const bool dashDriving = std::abs(moveForwardInput) + std::abs(moveRightInput) > 0.1f;
+    if (boostActive && dashDriving)
+    {
+        if (!curr_.airborne)
+            dashCharge_ = std::min(1.0f, dashCharge_ + dt / kDashChargeSeconds);
+    }
+    else
+    {
+        dashCharge_ = 0.0f;
+    }
+
     const float boostTarget = boostActive ? 1.0f : 0.0f;
     boostBlend_ += (boostTarget - boostBlend_) * (1.0f - std::exp(-(boostActive ? liveTuning().motion.boostInRate : liveTuning().motion.boostOutRate) * dt));
-    const float effectiveMoveSpeed = spec_.moveSpeed * glm::mix(1.0f, spec_.boostSpeedMultiplier, boostBlend_);
+    const float effectiveMoveSpeed = spec_.moveSpeed * glm::mix(1.0f, spec_.boostSpeedMultiplier, boostBlend_)
+        * (1.0f + kDashChargeSpeedBonus * dashCharge_);
 
     // AI uses the hull home basis. Player movement follows the live mouse direction.
     const glm::vec3 basisFwd = playerForwardXZ
@@ -752,8 +810,8 @@ void TankEntity::applyDrive(
         recoilSlideVelXZ_ *= std::exp(-3.8f * dt);
         glm::vec3 groundVel = moveDirXZ * effectiveMoveSpeed + recoilSlideVelXZ_;
         const float groundSpeed = glm::length(groundVel);
-        if (groundSpeed > 38.0f)
-            groundVel *= 38.0f / groundSpeed;
+        if (groundSpeed > kMaxGroundSpeed)
+            groundVel *= kMaxGroundSpeed / groundSpeed;
         glm::vec3 candidatePos{
             std::clamp(curr_.bodyPos.x + groundVel.x * dt, -arenaHalfExtents.x, arenaHalfExtents.x),
             curr_.bodyPos.y,

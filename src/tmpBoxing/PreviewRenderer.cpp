@@ -3,6 +3,8 @@
 #include "tmpBoxing/AssetPath.h"
 #include "tmpBoxing/SandTankModel.h"
 #include "render/ShadowMap.h" // [render:shadow]
+#include "render/PropDebris.h" // [render:props]
+#include "render/PropModels.h" // [render:props]
 
 #include <Model.h>
 #include <Shader.h>
@@ -204,6 +206,17 @@ unsigned int loadFloorTexture(const std::string& path, bool singleChannel, glm::
     stbi_image_free(pixels);
     outSize = glm::ivec2{w, h};
     return tex;
+}
+// Linear blend of two nearby poses (samples are ~8-16 ms apart, so matrix lerp is close enough for blur).
+shared::TankPose lerpPose(const shared::TankPose& a, const shared::TankPose& b, float t)
+{
+    const auto mixMat = [t](const glm::mat4& x, const glm::mat4& y) { return x + (y - x) * t; };
+    shared::TankPose out = b;
+    out.bodyWorld = mixMat(a.bodyWorld, b.bodyWorld);
+    out.turretWorld = mixMat(a.turretWorld, b.turretWorld);
+    out.barrelWorld = mixMat(a.barrelWorld, b.barrelWorld);
+    out.wheelSpinRad = glm::mix(a.wheelSpinRad, b.wheelSpinRad, t);
+    return out;
 }
 } // namespace
 
@@ -560,12 +573,16 @@ bool PreviewRenderer::init()
     initFloorResources();
     propQueue_.reserve(128);
     ghosts_.reserve(32);
+    // [render:props] Debris meshes for render::PropDebris. Missing files just skip the debris draw.
+    props_ = std::make_unique<render::PropModels>();
+    props_->Init([](std::string_view repoRelative) { return resolveRepoPath(repoRelative); });
 
     glGenVertexArrays(1, &lineVao_);
     glGenBuffers(1, &lineVbo_);
     glBindVertexArray(lineVao_);
     glBindBuffer(GL_ARRAY_BUFFER, lineVbo_);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(glm::vec3) * 2, nullptr, GL_DYNAMIC_DRAW);
+    lineCapacity_ = 512;
+    glBufferData(GL_ARRAY_BUFFER, sizeof(glm::vec3) * lineCapacity_, nullptr, GL_DYNAMIC_DRAW);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3), nullptr);
     glDisableVertexAttribArray(1);
@@ -697,11 +714,83 @@ void PreviewRenderer::recordPlayerMotion(const game::PreviewFrame& frame, float 
         }
         motionLastPos_ = hullPos;
     }
+    // Jump blur latch: on from Takeoff, off once grounded (grace period covers the takeoff tick).
+    if (jumpLatched_)
+    {
+        jumpLatchTime_ += dt;
+        if (!frame.playerAirborne && jumpLatchTime_ > 0.12f)
+            jumpLatched_ = false;
+    }
+    const float jumpTarget = (jumpLatched_ && jumpBlur_.enabled) ? 1.0f : 0.0f;
+    const float jumpRate = jumpTarget > jumpBlend_ ? jumpBlur_.fadeInRate : jumpBlur_.fadeOutRate;
+    jumpBlend_ += (jumpTarget - jumpBlend_) * (1.0f - std::exp(-jumpRate * dt));
     if (!playerMotion_.empty() && motionTime_ - playerMotion_.back().time < 0.008f)
         return;
     playerMotion_.push_back({player->pose, motionTime_});
     while (playerMotion_.size() > 40 || motionTime_ - playerMotion_.front().time > 0.26f)
         playerMotion_.pop_front();
+}
+
+bool PreviewRenderer::samplePlayerPose(float age, shared::TankPose& out) const
+{
+    if (playerMotion_.empty())
+        return false;
+    const float time = motionTime_ - age;
+    if (time >= playerMotion_.back().time)
+    {
+        out = playerMotion_.back().pose;
+        return true;
+    }
+    const auto next = std::lower_bound(playerMotion_.begin(), playerMotion_.end(), time,
+        [](const MotionPose& sample, float t) { return sample.time < t; });
+    if (next == playerMotion_.begin() || next == playerMotion_.end())
+        return false; // Not enough history yet.
+    const auto prev = std::prev(next);
+    const float span = std::max(next->time - prev->time, 1e-5f);
+    out = lerpPose(prev->pose, next->pose, std::clamp((time - prev->time) / span, 0.0f, 1.0f));
+    return true;
+}
+
+void PreviewRenderer::drawJumpBlur(const game::PreviewFrame& frame, const glm::mat4& view, const glm::mat4& projection)
+{
+    const bool tankGlbReady = tankModel_ && tankModel_->ready();
+    if (!tankGlbReady || jumpBlend_ < 0.02f || playerMotion_.size() < 2
+        || frame.matchOutcome != shared::MatchOutcome::Playing)
+        return;
+
+    const int samples = std::clamp(jumpBlur_.samples, 1, 16);
+    const float shutter = std::max(jumpBlur_.shutterSec, 0.01f);
+    shared::TankPose oldest{};
+    if (!samplePlayerPose(shutter, oldest))
+        return;
+    const shared::TankPose& now = playerMotion_.back().pose;
+
+    // Strength follows how far the hull travelled/rotated during the shutter window.
+    const float speed = glm::distance(glm::vec3{oldest.bodyWorld[3]}, glm::vec3{now.bodyWorld[3]}) / shutter;
+    const float spin = (2.0f - glm::dot(glm::vec3{oldest.bodyWorld[1]}, glm::vec3{now.bodyWorld[1]})
+        - glm::dot(glm::vec3{oldest.bodyWorld[2]}, glm::vec3{now.bodyWorld[2]})) * 4.0f;
+    const float strength = jumpBlend_
+        * std::clamp(jumpBlur_.minStrength + speed / std::max(jumpBlur_.fullSpeed, 0.1f) + spin, 0.0f, 1.0f);
+    if (strength < 0.02f)
+        return;
+
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+    // Oldest first so newer copies sit on top. k = 0 is the oldest, samples-1 the newest.
+    for (int k = 0; k < samples; ++k)
+    {
+        const float u = (static_cast<float>(k) + 1.0f) / static_cast<float>(samples); // (0, 1]
+        const float age = shutter * (1.0f - u) + shutter * 0.12f * u; // skip the live pose itself
+        shared::TankPose pose{};
+        if (!samplePlayerPose(age, pose))
+            continue;
+        const float alpha = jumpBlur_.sampleAlpha * strength * u;
+        if (alpha > 0.005f)
+            tankModel_->draw(pose, jumpBlur_.tint, view, projection, alpha, TankRenderFilter::All, 0.0f);
+    }
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
 }
 
 void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& view, const glm::mat4& projection)
@@ -879,6 +968,10 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
         model->endBatch();
     }
 
+    // [render:props] Flying Meshy debris from render::PropDebris (blasts, tank hits, wall chips).
+    if (props_ && propDebris_)
+        propDebris_->Draw(*props_, view, projection);
+
     if (projectileGlbReady && !frame.shells.empty())
     {
         bool shellBatchOpen = false;
@@ -1023,6 +1116,8 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
         }
     }
 
+    drawJumpBlur(frame, view, projection);
+
     // Pass 2: Only ray occluders blend, far to near, with depth testing and no depth writes.
     if (ghostPassActive && transparentShader_)
     {
@@ -1105,15 +1200,42 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
         if (basicUniforms_.model >= 0)
             glUniformMatrix4fv(basicUniforms_.model, 1, GL_FALSE, glm::value_ptr(identity));
 
+        // One upload for every line, then one draw per color run (was one upload + one draw per line).
+        const auto& lines = frame.lines;
+        lineOrder_.resize(lines.size());
+        for (std::size_t i = 0; i < lines.size(); ++i)
+            lineOrder_[i] = i;
+        const auto colorLess = [](const glm::vec3& a, const glm::vec3& b) {
+            return a.x != b.x ? a.x < b.x : (a.y != b.y ? a.y < b.y : a.z < b.z);
+        };
+        std::stable_sort(lineOrder_.begin(), lineOrder_.end(),
+            [&](std::size_t a, std::size_t b) { return colorLess(lines[a].color, lines[b].color); });
+        linePoints_.clear();
+        linePoints_.reserve(lines.size() * 2);
+        for (const std::size_t i : lineOrder_)
+        {
+            linePoints_.push_back(lines[i].a);
+            linePoints_.push_back(lines[i].b);
+        }
+
         glBindVertexArray(lineVao_);
         glBindBuffer(GL_ARRAY_BUFFER, lineVbo_);
-        for (const game::PreviewLineItem& line : frame.lines)
+        if (linePoints_.size() > lineCapacity_)
+            lineCapacity_ = std::max(linePoints_.size(), lineCapacity_ * 2);
+        // Orphan the buffer each frame so the driver never waits on last frame's draw.
+        glBufferData(GL_ARRAY_BUFFER, sizeof(glm::vec3) * lineCapacity_, nullptr, GL_DYNAMIC_DRAW);
+        glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(glm::vec3) * linePoints_.size(), linePoints_.data());
+        std::size_t runStart = 0;
+        while (runStart < lineOrder_.size())
         {
-            const glm::vec3 pts[2]{line.a, line.b};
+            const glm::vec3 color = lines[lineOrder_[runStart]].color;
+            std::size_t runEnd = runStart + 1;
+            while (runEnd < lineOrder_.size() && lines[lineOrder_[runEnd]].color == color)
+                ++runEnd;
             if (basicUniforms_.color >= 0)
-                glUniform3fv(basicUniforms_.color, 1, glm::value_ptr(line.color));
-            glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(pts), pts);
-            glDrawArrays(GL_LINES, 0, 2);
+                glUniform3fv(basicUniforms_.color, 1, glm::value_ptr(color));
+            glDrawArrays(GL_LINES, static_cast<GLint>(runStart * 2), static_cast<GLsizei>((runEnd - runStart) * 2));
+            runStart = runEnd;
         }
         glBindVertexArray(0);
     }
@@ -1198,6 +1320,10 @@ void PreviewRenderer::drawShadowCasters(const game::PreviewFrame& frame, const g
         }
         model->endBatch();
     }
+
+    // [render:props] Flying debris casts shadows too.
+    if (props_ && propDebris_)
+        propDebris_->Draw(*props_, lightView, lightProjection);
 
     const bool rampModelReady = rampModel_ && rampModel_->ready();
     bool boxShaderBound = false;
@@ -1289,6 +1415,9 @@ void PreviewRenderer::shutdown()
     barricadeModel_.reset();
     wallCoverModel_.reset();
     wallFortModel_.reset();
+    if (props_)
+        props_->Shutdown(); // [render:props]
+    props_.reset();
     projectileModel_.reset();
     barrelDamagedModel_.reset();
     barrelIntactModel_.reset();

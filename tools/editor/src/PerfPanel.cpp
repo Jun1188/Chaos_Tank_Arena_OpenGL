@@ -1,6 +1,7 @@
 ﻿// 성능 모니터 패널: 프레임 시간 예산(16.67ms), FPS/ms 히스토리 그래프, GPU 패스별 비용 표시
 #include "LiveClient.h"
 #include "Panels.h"
+#include "PerfWarnings.h"
 
 #include "imgui.h"
 
@@ -26,6 +27,8 @@ ImVec4 budgetColor(float ms)
 
 void drawPerfPanel(LiveClient& client)
 {
+    updatePerfWarnings(client);
+
     ImGui::SetNextWindowPos(ImVec2(8.0f, 28.0f), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(360.0f, 420.0f), ImGuiCond_FirstUseEver);
 
@@ -34,6 +37,9 @@ void drawPerfPanel(LiveClient& client)
         ImGui::End();
         return;
     }
+
+    drawPerfWarnings();
+    ImGui::Separator();
 
     if (!client.hasTelemetry())
     {

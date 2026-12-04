@@ -21,5 +21,15 @@
     <ClCompile Include="$(MSBuildThisFileDirectory)ParticleFx.cpp" /> <!-- [render:particles] -->
     <ClInclude Include="$(MSBuildThisFileDirectory)ParticleSystem.h" /> <!-- [render:particles] -->
     <ClInclude Include="$(MSBuildThisFileDirectory)ParticleFx.h" /> <!-- [render:particles] -->
+    <ClCompile Include="$(MSBuildThisFileDirectory)ParticleTextures.cpp" /> <!-- [render:particles] -->
+    <ClInclude Include="$(MSBuildThisFileDirectory)ParticleTextures.h" /> <!-- [render:particles] -->
+    <ClCompile Include="$(MSBuildThisFileDirectory)ScreenVignette.cpp" /> <!-- [render:vignette] -->
+    <ClInclude Include="$(MSBuildThisFileDirectory)ScreenVignette.h" /> <!-- [render:vignette] -->
+    <ClCompile Include="$(MSBuildThisFileDirectory)ScorchDecals.cpp" /> <!-- [render:scorch] -->
+    <ClInclude Include="$(MSBuildThisFileDirectory)ScorchDecals.h" /> <!-- [render:scorch] -->
+    <ClCompile Include="$(MSBuildThisFileDirectory)PropModels.cpp" /> <!-- [render:props] -->
+    <ClInclude Include="$(MSBuildThisFileDirectory)PropModels.h" /> <!-- [render:props] -->
+    <ClCompile Include="$(MSBuildThisFileDirectory)PropDebris.cpp" /> <!-- [render:props] -->
+    <ClInclude Include="$(MSBuildThisFileDirectory)PropDebris.h" /> <!-- [render:props] -->
   </ItemGroup>
 </Project>

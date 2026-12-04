@@ -85,12 +85,21 @@ function Write-Array([string]$type, [string]$name, [object[]]$rows) {
 try {
     $map = Get-Content -Raw -Encoding UTF8 -LiteralPath $InputMap | ConvertFrom-Json
     $null = Read-Number $map.version 'version' 1 1
-    $width = Read-Number $map.width 'width' 16 256
-    $depth = Read-Number $map.depth 'depth' 16 256
+    $width = Read-Number $map.width 'width' 16 320
+    $depth = Read-Number $map.depth 'depth' 16 320
     $null = Read-Number $map.cellSize 'cellSize' 0.25 16
     $halfWidth = $width / 2
     $halfDepth = $depth / 2
     $start = Read-Spawn $map.player 'player'
+    $hasGoal = 'false'
+    $goal = '{}'
+    if ($map.PSObject.Properties['goal']) {
+        if ($map.goal -isnot [System.Management.Automation.PSCustomObject]) {
+            throw 'goal must be an object.'
+        }
+        $goal = '{' + (Read-Point $map.goal 'goal') + '}'
+        $hasGoal = 'true'
+    }
     $cover = Read-Box $map.barricade 'barricade' 'depth'
     $walls = @(foreach ($wall in $map.walls) { Read-Box $wall 'wall' 'depth' })
     $ramps = @(foreach ($ramp in $map.ramps) { Read-Box $ramp 'ramp' 'length' })
@@ -124,6 +133,8 @@ try {
         ('inline constexpr float mapWidth = ' + (Float-Literal $width) + ';')
         ('inline constexpr float mapDepth = ' + (Float-Literal $depth) + ';')
         "inline constexpr Spawn player${start};"
+        "inline constexpr bool kHasGoal = $hasGoal;"
+        "inline constexpr Goal goal${goal};"
         "inline constexpr Box barricade${cover};"
         (Write-Array 'Box' 'walls' $walls)
         (Write-Array 'Ramp' 'ramps' $ramps)
