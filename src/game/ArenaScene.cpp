@@ -1902,8 +1902,12 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
         }
     }
 
+    // Placeholder cube + ring from before the particle system. The visible blast is now drawn by
+    // render::ParticleFx from the same FXEvents, so the cube only shows with the debug overlay.
     for (const ExplosionBurst& burst : explosionBursts_)
     {
+        if (!debugOverlay_)
+            break;
         const float p = std::clamp(burst.elapsed / burst.duration, 0.0f, 1.0f);
         const float radius = 0.7f + p * 3.4f;
         const float coreScale = std::max(0.25f, (1.0f - p) * 2.2f);

@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include "render/ParticleTextures.h"
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <memory>
@@ -12,8 +13,15 @@ namespace render
 	// Blend mode. Additive = fire/sparks (brighter when overlapping), Alpha = smoke/dust (sorted back to front).
 	enum class ParticleBlend { Additive, Alpha };
 
-	// Shape chosen in the fragment shader. Glow = bright center, Puff = soft-edged disc (smoke).
-	enum class ParticleShape { Glow = 0, Puff = 1 };
+	// Sprite drawn on the billboard = layer of the procedural texture array (see ParticleTextures).
+	// Glow  : soft radial gradient (flash core, shell head)       -> usually Additive
+	// Fire  : noisy flame blob, redder at the rim                  -> Additive
+	// Smoke : billowy puff cluster with shading                    -> Alpha
+	// Spark : tiny hard core with a faint star                     -> Additive
+	// Debris: irregular hard-edged chunk (rocks, wood splinters)   -> Alpha
+	// Dust  : broad low-contrast haze                              -> Alpha
+	enum class ParticleShape { Glow = 0, Fire, Smoke, Spark, Debris, Dust };
+	inline constexpr int kParticleShapeCount = 6;
 
 	struct Particle
 	{
@@ -44,7 +52,7 @@ namespace render
 		float scale{ 1.0f };
 	};
 
-	// Instanced billboard particle pool.
+	// Instanced billboard particle pool, textured from a procedural sprite array.
 	// - Fixed-size pool (maxParticles); dead particles swap-removed with the last (no allocation).
 	// - One quad VBO + one instance VBO, two glDrawArraysInstanced calls (Alpha -> Additive).
 	// - Depth test on, depth write off (glDepthMask(GL_FALSE)).
@@ -91,6 +99,7 @@ namespace render
 		std::size_t instanceBufferCount{ 0 };
 
 		std::unique_ptr<Shader> shader;
+		ParticleTextures textures;
 		unsigned int vao{ 0 };
 		unsigned int quadVbo{ 0 };
 		unsigned int instanceVbo{ 0 };

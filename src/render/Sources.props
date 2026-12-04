@@ -21,5 +21,7 @@
     <ClCompile Include="$(MSBuildThisFileDirectory)ParticleFx.cpp" /> <!-- [render:particles] -->
     <ClInclude Include="$(MSBuildThisFileDirectory)ParticleSystem.h" /> <!-- [render:particles] -->
     <ClInclude Include="$(MSBuildThisFileDirectory)ParticleFx.h" /> <!-- [render:particles] -->
+    <ClCompile Include="$(MSBuildThisFileDirectory)ParticleTextures.cpp" /> <!-- [render:particles] -->
+    <ClInclude Include="$(MSBuildThisFileDirectory)ParticleTextures.h" /> <!-- [render:particles] -->
   </ItemGroup>
 </Project>

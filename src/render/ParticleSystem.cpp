@@ -37,6 +37,8 @@ namespace render
 			tmpBoxing::resolveRepoPathString("assets/shaders/particle.vs"),
 			tmpBoxing::resolveRepoPathString("assets/shaders/particle.fs"));
 
+		textures.Create(128);
+
 		// Camera-facing unit quad, expanded by view right/up in the vertex shader.
 		const glm::vec2 corners[4]{ { -0.5f, -0.5f }, { 0.5f, -0.5f }, { -0.5f, 0.5f }, { 0.5f, 0.5f } };
 
@@ -76,6 +78,7 @@ namespace render
 		if (quadVbo) glDeleteBuffers(1, &quadVbo);
 		if (vao) glDeleteVertexArrays(1, &vao);
 		instanceVbo = quadVbo = vao = 0;
+		textures.Destroy();
 		shader.reset();
 		Clear();
 		initialized = false;
@@ -193,6 +196,9 @@ namespace render
 		shader->Bind();
 		shader->SetUniform("view", view);
 		shader->SetUniform("projection", projection);
+		shader->SetUniform("spriteAtlas", 0);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D_ARRAY, textures.Handle());
 		glBindVertexArray(vao);
 
 		const GLsizei alphaCount = static_cast<GLsizei>(alphaList.size());
@@ -208,6 +214,7 @@ namespace render
 			glDrawArraysInstancedBaseInstance(GL_TRIANGLE_STRIP, 0, 4, additiveCount, alphaCount);
 		}
 		glBindVertexArray(0);
+		glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
 
 		// Restore the default state other passes expect.
 		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -261,6 +268,7 @@ namespace render
 					p.sizeEnd = p.sizeStart * 0.3f;
 					p.maxLife = Rand(lifeLo, lifeHi);
 					p.drag = 4.0f;
+					p.shape = ParticleShape::Fire;
 					p.rotation = Rand(0.0f, 2.0f * kPi);
 					p.rotationSpeed = Rand(-3.0f, 3.0f);
 					Emit(p);
@@ -281,6 +289,7 @@ namespace render
 					p.maxLife = Rand(0.35f, 0.75f);
 					p.gravity = 9.8f;
 					p.drag = 1.0f;
+					p.shape = ParticleShape::Spark;
 					Emit(p);
 				}
 			};
@@ -302,7 +311,7 @@ namespace render
 					p.rotation = Rand(0.0f, 2.0f * kPi);
 					p.rotationSpeed = Rand(-0.8f, 0.8f);
 					p.blend = ParticleBlend::Alpha;
-					p.shape = ParticleShape::Puff;
+					p.shape = ParticleShape::Smoke;
 					Emit(p);
 				}
 			};
@@ -341,7 +350,7 @@ namespace render
 				p.gravity = 9.8f;
 				p.rotationSpeed = Rand(-8.0f, 8.0f);
 				p.blend = ParticleBlend::Alpha;
-				p.shape = ParticleShape::Puff;
+				p.shape = ParticleShape::Debris;
 				Emit(p);
 			}
 			break;
@@ -379,6 +388,7 @@ namespace render
 				p.gravity = -1.5f; // Hot air keeps lifting.
 				p.rotation = Rand(0.0f, 2.0f * kPi);
 				p.rotationSpeed = Rand(-3.0f, 3.0f);
+				p.shape = ParticleShape::Fire;
 				Emit(p);
 			}
 
@@ -397,6 +407,7 @@ namespace render
 				p.maxLife = Rand(0.35f, 0.55f);
 				p.drag = 4.5f;
 				p.rotation = Rand(0.0f, 2.0f * kPi);
+				p.shape = ParticleShape::Fire;
 				Emit(p);
 			}
 
@@ -417,7 +428,7 @@ namespace render
 				p.rotation = Rand(0.0f, 2.0f * kPi);
 				p.rotationSpeed = Rand(-0.6f, 0.6f);
 				p.blend = ParticleBlend::Alpha;
-				p.shape = ParticleShape::Puff;
+				p.shape = ParticleShape::Smoke;
 				Emit(p);
 			}
 
@@ -436,7 +447,7 @@ namespace render
 				p.drag = 0.6f;
 				p.rotationSpeed = Rand(-10.0f, 10.0f);
 				p.blend = ParticleBlend::Alpha;
-				p.shape = ParticleShape::Puff;
+				p.shape = ParticleShape::Debris;
 				Emit(p);
 			}
 
@@ -456,7 +467,7 @@ namespace render
 				p.drag = 2.5f;
 				p.rotation = Rand(0.0f, 2.0f * kPi);
 				p.blend = ParticleBlend::Alpha;
-				p.shape = ParticleShape::Puff;
+				p.shape = ParticleShape::Dust;
 				Emit(p);
 			}
 			break;
@@ -488,7 +499,7 @@ namespace render
 				p.drag = 2.5f;
 				p.rotation = Rand(0.0f, 2.0f * kPi);
 				p.blend = ParticleBlend::Alpha;
-				p.shape = ParticleShape::Puff;
+				p.shape = ParticleShape::Dust;
 				Emit(p);
 			}
 			break;
