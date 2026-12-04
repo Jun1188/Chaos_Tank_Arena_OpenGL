@@ -13,6 +13,21 @@ namespace tmpBoxing
 {
 class SandTankModel;
 
+// Jump motion blur for the player tank (temporal supersampling: past poses drawn as faint copies).
+// Starts on the player's Takeoff FX event and ends after landing. Tweak freely; applies next frame.
+struct JumpBlurSettings
+{
+    bool enabled{true};
+    int samples{7};                 // Faint copies per frame (more = smoother smear, more draw calls).
+    float shutterSec{0.085f};       // How far back in time the smear reaches (real seconds).
+    float sampleAlpha{0.30f};       // Opacity of the newest copy; older copies fade linearly.
+    float fullSpeed{7.0f};          // Hull speed (m/s, real time) where the blur reaches full strength.
+    float minStrength{0.25f};       // Blur strength floor while jumping (apex still smears a little).
+    float fadeInRate{18.0f};        // 1/s, how fast the blur appears after takeoff.
+    float fadeOutRate{7.0f};        // 1/s, how fast it fades after landing.
+    glm::vec3 tint{0.92f, 0.96f, 1.05f};
+};
+
 class PreviewRenderer
 {
 public:
@@ -24,7 +39,17 @@ public:
 
     bool init();
     void recordPlayerMotion(const game::PreviewFrame& frame, float dt);
-    void clearPlayerMotion() { playerMotion_.clear(); motionTime_ = 0.0f; controlBlend_ = 0.0f; }
+    void clearPlayerMotion()
+    {
+        playerMotion_.clear();
+        motionTime_ = 0.0f;
+        controlBlend_ = 0.0f;
+        jumpLatched_ = false;
+        jumpBlend_ = 0.0f;
+    }
+    // Call when the player's explosion jump starts (FXKind::Takeoff from the player).
+    void notifyPlayerTakeoff() { jumpLatched_ = true; jumpLatchTime_ = 0.0f; }
+    JumpBlurSettings& jumpBlurSettings() { return jumpBlur_; }
     void draw(const game::PreviewFrame& frame, const glm::mat4& view, const glm::mat4& projection);
     // [render:shadow] depth-only pass: draws opaque tanks/boxes from the light
     void drawShadowCasters(const game::PreviewFrame& frame, const glm::mat4& lightView, const glm::mat4& lightProjection);
@@ -35,6 +60,12 @@ private:
     std::deque<MotionPose> playerMotion_{};
     float motionTime_{};
     float controlBlend_{}; // eased player drive input that scales the afterimage
+    JumpBlurSettings jumpBlur_{};
+    bool jumpLatched_{};   // true from Takeoff until the player is grounded again
+    float jumpLatchTime_{};
+    float jumpBlend_{};    // eased 0..1 jump blur weight
+    bool samplePlayerPose(float age, shared::TankPose& out) const;
+    void drawJumpBlur(const game::PreviewFrame& frame, const glm::mat4& view, const glm::mat4& projection);
     std::unique_ptr<Shader> shader_{};
     std::unique_ptr<Shader> transparentShader_{};
     std::unique_ptr<Shader> shadowBoxShader_{}; // [render:shadow]

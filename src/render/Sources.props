@@ -23,5 +23,9 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)ParticleFx.h" /> <!-- [render:particles] -->
     <ClCompile Include="$(MSBuildThisFileDirectory)ParticleTextures.cpp" /> <!-- [render:particles] -->
     <ClInclude Include="$(MSBuildThisFileDirectory)ParticleTextures.h" /> <!-- [render:particles] -->
+    <ClCompile Include="$(MSBuildThisFileDirectory)ScreenVignette.cpp" /> <!-- [render:vignette] -->
+    <ClInclude Include="$(MSBuildThisFileDirectory)ScreenVignette.h" /> <!-- [render:vignette] -->
+    <ClCompile Include="$(MSBuildThisFileDirectory)ScorchDecals.cpp" /> <!-- [render:scorch] -->
+    <ClInclude Include="$(MSBuildThisFileDirectory)ScorchDecals.h" /> <!-- [render:scorch] -->
   </ItemGroup>
 </Project>

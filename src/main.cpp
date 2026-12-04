@@ -25,6 +25,8 @@
 #include "render/TexturedModelDemo.h" // [render:textured]
 #include "render/Bloom.h" // [render:bloom]
 #include "render/ShadowMap.h" // [render:shadow]
+#include "render/ScreenVignette.h" // [render:vignette]
+#include "render/ScorchDecals.h" // [render:scorch]
 #include "tmpBoxing/PreviewRenderer.h"
 
 namespace
@@ -39,6 +41,8 @@ struct RuntimeState
     render::Skybox skybox{}; // [render:skybox]
     render::TexturedModelDemo texturedDemo{}; // [render:textured]
     render::Bloom bloom{}; // [render:bloom]
+    render::ScreenVignette vignette{}; // [render:vignette]
+    render::ScorchDecals scorch{}; // [render:scorch]
     game::PreviewFrame latestFrame{};
     game::PresentedView presentedView{};
 
@@ -89,6 +93,8 @@ struct RuntimeState
         skybox.shutdown(); // [render:skybox]
         texturedDemo.Shutdown(); // [render:textured]
         bloom.Shutdown(); // [render:bloom]
+        vignette.Shutdown(); // [render:vignette]
+        scorch.Shutdown(); // [render:scorch]
     }
 };
 
@@ -150,6 +156,32 @@ void updateManualCamera(float rawDt)
         runtime.mainCamPos, runtime.mainCamPos + aim * 22.0f, visualAnchor);
 }
 
+// [render:scorch] Floor/ramp point under p and its surface normal (slope from finite differences).
+void probeGround(const glm::vec3& p, glm::vec3& point, glm::vec3& normal)
+{
+    const auto& scene = g_Runtime.scene;
+    constexpr float kStep = 0.35f;
+    const float dx = scene.groundHeightAt(p + glm::vec3{kStep, 0.0f, 0.0f}) - scene.groundHeightAt(p - glm::vec3{kStep, 0.0f, 0.0f});
+    const float dz = scene.groundHeightAt(p + glm::vec3{0.0f, 0.0f, kStep}) - scene.groundHeightAt(p - glm::vec3{0.0f, 0.0f, kStep});
+    point = {p.x, scene.groundHeightAt(p), p.z};
+    normal = glm::normalize(glm::vec3{-dx / (2.0f * kStep), 1.0f, -dz / (2.0f * kStep)});
+    if (normal.y < 0.7f) // Probe straddled a ramp edge: fall back to flat.
+        normal = {0.0f, 1.0f, 0.0f};
+}
+
+// [render:scorch] Burn mark on the ground below a blast. Weaker and smaller the higher the blast was.
+void spawnGroundScorch(const glm::vec3& blastPos, float radius, float strength, float maxHeight)
+{
+    glm::vec3 point{};
+    glm::vec3 normal{};
+    probeGround(blastPos, point, normal);
+    const float height = blastPos.y - point.y;
+    if (height < -0.5f || height > maxHeight)
+        return;
+    const float falloff = 1.0f - 0.6f * std::clamp(height / maxHeight, 0.0f, 1.0f);
+    g_Runtime.scorch.Spawn(point, normal, radius * falloff, strength * falloff);
+}
+
 // Fixed ticks own burst creation. Drawing another camera only reads the resulting pools.
 void updateFrameEffects(float rawDt)
 {
@@ -157,6 +189,7 @@ void updateFrameEffects(float rawDt)
     auto& particles = runtime.particleFx.System();
     const float scaledDt = rawDt * runtime.latestFrame.trickshot.timeScale;
     runtime.particleFx.Update(scaledDt);
+    runtime.scorch.Update(scaledDt); // [render:scorch]
     runtime.cameraShake.advance(rawDt);
     for (const auto& event : runtime.scene.consumeEffects())
     {
@@ -164,17 +197,36 @@ void updateFrameEffects(float rawDt)
         switch (event.kind)
         {
         case shared::FXKind::Fired:
+        {
             kind = render::FxKind::MuzzleFlash;
             runtime.dynamicLights.SpawnMuzzleFlash(event.position);
             if (event.sourceId == runtime.scene.player().id())
                 runtime.cameraShake.impulse(0.58f, 1.1f);
+            // [render:debris] Muzzle blast kicks up dust when the barrel is close to the ground.
+            constexpr float kMuzzleDustHeight = 2.4f;
+            glm::vec3 ground{};
+            glm::vec3 groundNormal{};
+            probeGround(event.position, ground, groundNormal);
+            const float muzzleHeight = event.position.y - ground.y;
+            if (muzzleHeight >= 0.0f && muzzleHeight < kMuzzleDustHeight)
+                particles.EmitBurst({render::FxKind::MuzzleDust, ground, event.direction,
+                    event.scale * (1.0f - 0.5f * muzzleHeight / kMuzzleDustHeight)});
             break;
+        }
         case shared::FXKind::Takeoff:
             runtime.cameraShake.impulse(0.24f * event.scale, 0.38f);
+            if (event.sourceId == runtime.scene.player().id())
+                runtime.previewRenderer.notifyPlayerTakeoff(); // [render:jumpblur]
+            spawnGroundScorch(event.position, 1.4f * event.scale, 0.8f, 3.0f); // [render:scorch]
             [[fallthrough]];
         case shared::FXKind::HitTank:
             if (event.targetId == runtime.scene.player().id())
                 runtime.cameraShake.impulse(0.64f, 0.85f);
+            if (event.kind == shared::FXKind::HitTank)
+            {
+                particles.EmitBurst({render::FxKind::MetalShards, event.position, event.direction, event.scale}); // [render:debris]
+                spawnGroundScorch(event.position, 1.1f * event.scale, 0.7f, 1.8f); // [render:scorch]
+            }
             [[fallthrough]];
         case shared::FXKind::Explosion:
             kind = render::FxKind::Explosion;
@@ -184,6 +236,7 @@ void updateFrameEffects(float rawDt)
         {
             kind = render::FxKind::DrumExplosion;
             runtime.dynamicLights.SpawnDrumExplosion(event.position);
+            spawnGroundScorch(event.position, 2.6f * event.scale, 1.0f, 3.0f); // [render:scorch]
             // Shake fades out with distance from the player (none beyond 25 m).
             const float distance = glm::distance(event.position, runtime.latestFrame.playerPos);
             const float falloff = glm::clamp(1.0f - distance / 25.0f, 0.0f, 1.0f);
@@ -196,7 +249,13 @@ void updateFrameEffects(float rawDt)
             if (event.sourceId == runtime.scene.player().id())
                 runtime.cameraShake.impulse(0.22f, 0.36f);
             break;
-        case shared::FXKind::Impact: break;
+        case shared::FXKind::Impact:
+            // [render:debris] Chunks off the hit surface. [render:scorch] Burn mark only on static
+            // world surfaces (walls, floor, ramps); movable props would leave a floating decal.
+            particles.EmitBurst({render::FxKind::ImpactDebris, event.position, event.direction, event.scale});
+            if (event.targetId == game::kInvalidEntityId)
+                runtime.scorch.Spawn(event.position, event.direction, 0.95f * event.scale, 1.0f);
+            break;
         }
         particles.EmitBurst({kind, event.position, event.direction, event.scale});
     }
@@ -375,6 +434,8 @@ void Application::OnInit()
     g_Runtime.skybox.init(); // [render:skybox]
     g_Runtime.texturedDemo.Init(); // [render:textured]
     g_Runtime.bloom.Init(static_cast<int>(m_ScreenSize.x), static_cast<int>(m_ScreenSize.y)); // [render:bloom]
+    g_Runtime.vignette.Init(); // [render:vignette]
+    g_Runtime.scorch.Init(); // [render:scorch]
     g_Runtime.input.reset();
     g_Runtime.timeManager.reset();
     g_Runtime.scene.reset(shared::MatchOutcome::Title);
@@ -551,6 +612,7 @@ void Application::Update()
             g_Runtime.presentedView.valid = false;
             g_Runtime.dynamicLights.Clear(); // [render:dynamiclight]
             g_Runtime.particleFx.Reset();
+            g_Runtime.scorch.Clear(); // [render:scorch]
             g_Runtime.previewRenderer.clearPlayerMotion(); // [render:particles]
             if (!m_Cameras.empty())
                 resetArenaCamera(m_Cameras[0]);
@@ -652,6 +714,8 @@ void Application::Render(const glm::mat4& viewMatrix, const glm::mat4& projectio
     g_Runtime.previewRenderer.draw(g_Runtime.latestFrame, viewMatrix, projectionMatrix);
     if (g_Runtime.liveWireframe)
         glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    if (!g_Runtime.liveWireframe)
+        g_Runtime.scorch.Draw(viewMatrix, projectionMatrix); // [render:scorch] After opaque, before particles.
     if (g_Runtime.latestFrame.debugOverlay)
         g_Runtime.texturedDemo.Draw(viewMatrix, projectionMatrix); // [render:textured] multi-texture test cube
     if (g_Runtime.liveParticles)
@@ -661,6 +725,10 @@ void Application::Render(const glm::mat4& viewMatrix, const glm::mat4& projectio
     if (cameraIdx == static_cast<int>(m_Cameras.size()) - 1)
     {
         g_Runtime.bloom.EndFrame();
+        // [render:vignette] Over the final image (bloom on or off), under the HUD.
+        const auto& frame = g_Runtime.latestFrame;
+        g_Runtime.vignette.Draw(frame.zoomAlphaFade, frame.chargeProgress, frame.canHitEnemy,
+            static_cast<int>(m_ScreenSize.x), static_cast<int>(m_ScreenSize.y));
         g_Runtime.hud.draw(g_Runtime.latestFrame, g_Runtime.presentedView);
     }
 }
