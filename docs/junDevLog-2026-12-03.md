@@ -51,3 +51,21 @@
 - **바닥 패럴랙스 매핑(POM)**: `src/render`는 `assets/tanks/tank.vs`·`tank.fs`를 사용하지 않으므로(임시 렌더러 전용) `assets/tanks/tank.fs`에 `u_ParallaxEnabled`·`u_CameraPos` 분기를 추가하고, `PreviewRenderer`의 `floorTileModel_`에서만 활성화했다(`ShadowMap::InDepthPass()` 중과 다른 모든 모델은 비활성). 별도 높이맵 없이 기본색 텍스처의 휘도(`dot(rgb, vec3(0.299, 0.587, 0.114))`)를 높이로 사용하며(밝을수록 높음), 프래그먼트 셰이더에서 `dFdx`/`dFdy`(위치·UV)로 TBN을 구성해 시야각 가변 레이어 POM(`textureGrad` + 마지막 두 레이어 선형 보간)과 높이 기울기 기반 노멀 교란을 적용한다.
   - 상수 (`assets/tanks/tank.fs`): `kParallaxHeightScale = 0.035`, `kParallaxMinLayers = 8.0`, `kParallaxMaxLayers = 24.0`, `kParallaxNormalStrength = 1.6`.
 - 풀 8방향 빌보드(임포스터)는 사용자 결정으로 취소되어 제거했다.
+
+## 9. 바닥 전용 에셋·적 적색 통일·성능
+- **전용 바닥 평면 + POM 셰이더 (`assets/tmpBoxing/floor.vs`·`floor.fs`, `PreviewRenderer`)**:
+  - 기존 `floor-tile-desert.glb` 8 m 간격 타일링(약 204타일 × 메인/그림자 2패스)과 `tank.fs`의 `u_ParallaxEnabled` POM 분기, `SandTankModel::setParallaxEnabled`를 제거해 `tank.fs`를 커밋 `c8501f5` 기준 라이팅 구조로 정리했다.
+  - `FloorTile` 슬래브 윗면을 단일 평면(2삼각형)으로 그리고, `assets/textures/floor-sand-albedo.jpg`(RGBA8)와 `floor-sand-height.jpg`(R8, 밝을수록 높음)를 `GL_REPEAT` + 밉맵 + 이방성 필터링(최대 8×, 지원 시)으로 바인딩한다.
+  - UV는 `WorldPos.xz / kFloorTexWorldSize`(6 m), 고정 평면 탄젠트 공간(`T=+X, B=+Z, N=+Y`)에서 시야각 가변 8~32레이어 POM(`kFloorParallaxScale = 0.04`)과 중앙차분 높이 기울기 노멀(`kFloorNormalStrength = 2.0`)을 계산한다.
+  - 텍스처는 좌우·상하 가장자리 이음매가 없으나 1024² 원본 내부가 2×2로 반복되어 있어, POM 루프 밖에서 회전·저주파 밉맵(LOD 4) 변조(`kFloorMacroScale = 0.23`, `kFloorMacroStrength = 0.16`)로 주기 반복감을 완화한다.
+  - POM으로 이동한 깊이·UV만큼 월드 좌표를 보정한 위치로 `u_LightSpaceMatrix` 그림자 조회(`kFloorShadowBias = 0.0008`, `[render:shadow]`·`[render:dynamiclight]` 블록 및 주광/앰비언트/감마 2.2를 `tank.fs`와 일치)를 수행한다. 슬래브 옆면 두께는 기존 박스를 상단 0.02 m 낮춰 Z-파이팅 없이 유지했다.
+- **적 탱크 외형·스펙 통일 (`ArenaScene`, `SandTankModel`, `tank.fs`, `RenderBridge.h`)**:
+  - 모든 적(일반·중형)을 `TankModelKind::SandTank`로 통일하고 `PreviewRenderer`에서 미사용 `hover-enemy-v4.glb`·`hover-enemy-heavy.glb` 로드를 제거했다(`RenderBridge.h` enum 값은 호환을 위해 유지).
+  - `tank.fs`에 `u_RecolorMode` 유니폼(휘도×목표색 sRGB→선형 변환)을 추가하고 `PreviewTankItem`에 `modelScale`·`recolorByLuminance`를 추가해, 적은 `kEnemyHullColor = {0.78f, 0.16f, 0.12f}` 리컬러 모드로 그리며 `redOverlayAlpha`(피격·선택 오버레이)와 독립적으로 동작한다.
+  - 일반 적 스펙(`makeArenaEnemySpec`)을 `makeSandTankSpec()` 기반 지상 탱크(`comicManeuvers=false`, 이동속도 6.2, HP 75, 피해 10, 쿨다운 2.4 s)로 교체하고, 중형 적(`kHeavyEnemyScale = 1.35f`)은 `SandTankModel::drawInBatch`에서 `bodyWorld`/`turretWorld`/`barrelWorld`에 균일 1.35배를 적용해 물리 스펙·그림자와 일치시켰다.
+- **성능 최적화 (`PreviewRenderer`, `SandTankModel`, `ArenaScene`, `GameHud`)**:
+  - 바닥 GLB 204타일 × 2패스(408 드로우콜) → 전용 평면 1 드로우콜(그림자 패스 바닥 제외).
+  - `SandTankModel`·`PreviewRenderer`(기본/섀도박스/투명/바닥 셰이더)·`GameHud`의 모든 `glGetUniformLocation` 호출을 초기화 시 1회 캐싱하고, `SandTankModel` 노드 역할 분류를 로드 시 enum으로 사전 계산했다.
+  - 메인·그림자 패스에 프러스텀 컬링(6평면 구 교차, 벽은 세그먼트 단위 컬링 포함)을 추가하고, 같은 `SandTankModel*` 프롭을 정렬·배치(`beginBatch`/`drawStaticInBatch`/`endBatch`, 단일 파트 프롭은 VAO/텍스처 1회 바인딩)해 `glUseProgram`·`ShadowMap::ApplyUniforms()`·상태 재설정을 최소화했다. 대시 잔상·탱크 루프도 배치 처리했다.
+  - 그림자 패스에서 바닥(`FloorTile`), 차선(`LaneMarker`), 파편(`Debris*`), VFX(`ExplosionCore`/`ShockRing`), 발사체(`shells`/`ProjectileFallback`)를 제외했다.
+  - `ArenaScene::buildFrame` 프레임 벡터 사전 `reserve` 및 `displayedColliders_`·`PreviewRenderer` 큐 벡터 재사용으로 프레임당 힙 재할당을 줄였다.

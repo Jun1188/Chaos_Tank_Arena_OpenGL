@@ -5,6 +5,7 @@
 #include <glm/glm.hpp>
 #include <deque>
 #include <memory>
+#include <vector>
 
 class Model;
 class Shader;
@@ -31,6 +32,44 @@ public:
     void shutdown();
 
 private:
+    struct Frustum
+    {
+        glm::vec4 planes[6]{};
+        static Frustum fromViewProjection(const glm::mat4& vp);
+        bool intersectsSphere(const glm::vec3& center, float radius) const;
+    };
+
+    struct BasicShaderUniforms
+    {
+        int view{-1};
+        int projection{-1};
+        int model{-1};
+        int color{-1};
+    };
+
+    struct FloorUniforms
+    {
+        int projection{-1};
+        int view{-1};
+        int model{-1};
+        int cameraPos{-1};
+        int albedoMap{-1};
+        int heightMap{-1};
+    };
+
+    struct PropDrawEntry
+    {
+        SandTankModel* model{nullptr};
+        const game::PreviewBoxItem* box{nullptr};
+    };
+
+    struct GhostEntry
+    {
+        float depth{0.0f};
+        const game::PreviewTankItem* tank{nullptr};
+        const game::PreviewBoxItem* box{nullptr};
+    };
+
     struct MotionPose { shared::TankPose pose; float time; };
     std::deque<MotionPose> playerMotion_{};
     float motionTime_{};
@@ -38,10 +77,11 @@ private:
     std::unique_ptr<Shader> shader_{};
     std::unique_ptr<Shader> transparentShader_{};
     std::unique_ptr<Shader> shadowBoxShader_{}; // [render:shadow]
+    BasicShaderUniforms basicUniforms_{};
+    BasicShaderUniforms transparentUniforms_{};
+    BasicShaderUniforms shadowBoxUniforms_{};
     std::unique_ptr<Model> cubeModel_{};
     std::unique_ptr<SandTankModel> tankModel_{};
-    std::unique_ptr<SandTankModel> hoverEnemyModel_{};
-    std::unique_ptr<SandTankModel> hoverEnemyHeavyModel_{};
     std::unique_ptr<SandTankModel> barrelIntactModel_{};
     std::unique_ptr<SandTankModel> barrelDamagedModel_{};
     std::unique_ptr<SandTankModel> projectileModel_{};
@@ -51,15 +91,37 @@ private:
     std::unique_ptr<SandTankModel> barricadeModel_{};
     std::unique_ptr<SandTankModel> rampModel_{};
     std::unique_ptr<SandTankModel> laneMarkerModel_{};
-    std::unique_ptr<SandTankModel> floorTileModel_{};
     std::unique_ptr<SandTankModel> explosionCoreModel_{}; // temporary VFX meshes (assets/vfx)
     std::unique_ptr<SandTankModel> shockRingModel_{};
     std::unique_ptr<SandTankModel> debrisWoodModel_{};
     std::unique_ptr<SandTankModel> debrisConcreteModel_{};
     std::unique_ptr<SandTankModel> debrisMetalModel_{};
+
+    // Dedicated arena sand floor plane + POM shader/textures.
+    unsigned int floorProgram_{0};
+    FloorUniforms floorUniforms_{};
+    unsigned int floorVao_{0};
+    unsigned int floorVbo_{0};
+    unsigned int floorAlbedoTex_{0};
+    unsigned int floorHeightTex_{0};
+
+    // Reusable per-frame scratch queues (avoid heap reallocations).
+    mutable std::vector<PropDrawEntry> propQueue_{};
+    mutable std::vector<GhostEntry> ghosts_{};
+
+    bool floorReady() const
+    {
+        return floorProgram_ != 0 && floorVao_ != 0 && floorAlbedoTex_ != 0 && floorHeightTex_ != 0;
+    }
+    void initFloorResources();
+    void drawFloorPlane(
+        const game::PreviewBoxItem& box,
+        const glm::mat4& view,
+        const glm::mat4& projection,
+        const glm::vec3& camPos) const;
     SandTankModel* propModelFor(shared::BoxModelKind kind) const;
-    // Draws a box item with its Meshy model (walls tile along their long axis). False if no model.
-    bool drawPropItem(const game::PreviewBoxItem& box, const glm::mat4& view, const glm::mat4& projection, float alpha) const;
+    // Draws a box item inside an active SandTankModel batch (walls tile along their long axis with per-segment culling).
+    void drawPropItemInBatch(SandTankModel& model, const game::PreviewBoxItem& box, const Frustum& frustum) const;
     unsigned int lineVao_{0};
     unsigned int lineVbo_{0};
     bool initialized_{false};

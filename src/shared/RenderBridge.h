@@ -96,7 +96,7 @@ enum class BoxModelKind : std::uint8_t
     DebrisWood,
     DebrisConcrete,
     DebrisMetal,
-    FloorTile, // arena floor slab; the renderer tiles the Meshy floor tile over its top face
+    FloorTile, // arena floor slab; the renderer draws a dedicated sand plane over its top face
     // Temporary VFX meshes (assets/vfx). The render module may load the same files later.
     ExplosionCore, // fireball; box matrix = its bounds, falls back to a colored cube
     ShockRing,     // flat ring on the ground; drawn only when the mesh loaded
@@ -132,6 +132,8 @@ struct PreviewTankItem
     float boundingRadius{1.8f};
     TankModelKind modelKind{TankModelKind::SandTank};
     float redOverlayAlpha{};
+    float modelScale{1.0f};
+    bool recolorByLuminance{false};
 };
 
 struct ShellView

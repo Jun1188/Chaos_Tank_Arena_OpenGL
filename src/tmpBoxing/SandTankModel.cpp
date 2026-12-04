@@ -10,6 +10,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <stb/stb_image.h>
+#include <cmath>
 #include <fstream>
 #include <iterator>
 #include <format>
@@ -67,6 +68,10 @@ void SandTankModel::releaseGpu()
     if (program_ != 0)
         glDeleteProgram(program_);
     program_ = 0;
+    uniforms_ = {};
+    hasSinglePart_ = false;
+    singlePartNode_ = -1;
+    singlePartLocal_ = glm::mat4{1.0f};
     if (fallbackWhiteTex_ != 0)
         glDeleteTextures(1, &fallbackWhiteTex_);
     fallbackWhiteTex_ = 0;
@@ -108,6 +113,16 @@ bool SandTankModel::buildProgram(const std::string& vertexPath, const std::strin
     if (program_ == 0)
         return false;
 
+    uniforms_.view = glGetUniformLocation(program_, "view");
+    uniforms_.projection = glGetUniformLocation(program_, "projection");
+    uniforms_.model = glGetUniformLocation(program_, "model");
+    uniforms_.objectColor = glGetUniformLocation(program_, "objectColor");
+    uniforms_.objectAlpha = glGetUniformLocation(program_, "objectAlpha");
+    uniforms_.baseMap = glGetUniformLocation(program_, "u_BaseMap");
+    uniforms_.hasBaseMap = glGetUniformLocation(program_, "u_HasBaseMap");
+    uniforms_.redOverlayAlpha = glGetUniformLocation(program_, "redOverlayAlpha");
+    uniforms_.recolorMode = glGetUniformLocation(program_, "u_RecolorMode");
+
     const unsigned char whitePixel[4]{255, 255, 255, 255};
     glGenTextures(1, &fallbackWhiteTex_);
     glBindTexture(GL_TEXTURE_2D, fallbackWhiteTex_);
@@ -121,7 +136,6 @@ bool SandTankModel::buildProgram(const std::string& vertexPath, const std::strin
 bool SandTankModel::load(const std::string& path, const std::string& vertexPath, const std::string& fragmentPath)
 {
     releaseGpu();
-    rigMode_ = RigMode::SandTank;
     localRootTransform_ = glm::mat4{1.0f};
     Assimp::Importer importer;
     const aiScene* scene = importer.ReadFile(path, aiProcess_Triangulate | aiProcess_GenNormals);
@@ -171,36 +185,6 @@ bool SandTankModel::load(const std::string& path, const std::string& vertexPath,
     return true;
 }
 
-bool SandTankModel::loadHoverEnemy(const std::string& path, const std::string& vertexPath, const std::string& fragmentPath)
-{
-    releaseGpu();
-    rigMode_ = RigMode::HoverEnemy;
-    localRootTransform_ = glm::mat4{1.0f};
-    Assimp::Importer importer;
-    const aiScene* scene = importer.ReadFile(path, aiProcess_Triangulate | aiProcess_GenNormals);
-    if (!scene || !scene->mRootNode || (scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE))
-    {
-        std::println(std::cerr, "[tmpBoxing] HoverEnemy GLB load failed: {} | {}", path, importer.GetErrorString());
-        return false;
-    }
-
-    const aiNode* hoverRoot = scene->mRootNode->FindNode("HoverEnemy");
-    const aiNode* barrel = scene->mRootNode->FindNode("Barrel");
-    if (!hoverRoot || !barrel)
-    {
-        std::println(std::cerr, "[tmpBoxing] HoverEnemy GLB missing HoverEnemy/Barrel; using fallback.");
-        return false;
-    }
-
-    if (!buildProgram(vertexPath, fragmentPath))
-        return false;
-
-    appendNode(*hoverRoot, *scene, -1);
-    worlds_.resize(nodes_.size(), glm::mat4{1.0f});
-    std::println("[tmpBoxing] HoverEnemy GLB ready: {} | {} nodes, {} textures", path, nodes_.size(), ownedTextures_.size());
-    return true;
-}
-
 bool SandTankModel::loadStaticProp(
     const std::string& path,
     const std::string& vertexPath,
@@ -208,7 +192,6 @@ bool SandTankModel::loadStaticProp(
     const glm::mat4& localRootTransform)
 {
     releaseGpu();
-    rigMode_ = RigMode::StaticProp;
     localRootTransform_ = localRootTransform;
     Assimp::Importer importer;
     const aiScene* scene = importer.ReadFile(path, aiProcess_Triangulate | aiProcess_GenNormals);
@@ -223,6 +206,27 @@ bool SandTankModel::loadStaticProp(
 
     appendNode(*scene->mRootNode, *scene, -1);
     worlds_.resize(nodes_.size(), glm::mat4{1.0f});
+
+    // Cache single-part static props so repeated tiled/prop draws skip hierarchy traversal and rebinds.
+    std::size_t totalParts = 0;
+    int partNode = -1;
+    for (std::size_t i = 0; i < nodes_.size(); ++i)
+    {
+        const Node& node = nodes_[i];
+        worlds_[i] = (node.parent < 0)
+            ? (localRootTransform_ * node.local)
+            : (worlds_[node.parent] * node.local);
+        totalParts += node.parts.size();
+        if (!node.parts.empty())
+            partNode = static_cast<int>(i);
+    }
+    if (totalParts == 1 && partNode >= 0)
+    {
+        hasSinglePart_ = true;
+        singlePartNode_ = partNode;
+        singlePartLocal_ = worlds_[partNode];
+    }
+
     std::println("[tmpBoxing] Prop GLB ready: {} | {} nodes", path, nodes_.size());
     return true;
 }
@@ -234,7 +238,15 @@ void SandTankModel::appendNode(const aiNode& source, const aiScene& scene, int p
     node.parent = parent;
     node.local = toGlm(source.mTransformation);
     node.name = source.mName.C_Str();
-    node.upperAssembly = node.name == "Turret" || node.name == "Barrel"
+    if (node.name == "Turret")
+        node.role = NodeRole::Turret;
+    else if (node.name == "Barrel")
+        node.role = NodeRole::Barrel;
+    else if (node.name.starts_with("RoadWheel_L_"))
+        node.role = NodeRole::RoadWheelL;
+    else if (node.name.starts_with("RoadWheel_R_"))
+        node.role = NodeRole::RoadWheelR;
+    node.upperAssembly = node.role == NodeRole::Turret || node.role == NodeRole::Barrel
         || node.name == "Cockpit" || node.name == "Sensor"
         || (parent >= 0 && nodes_[parent].upperAssembly);
 
@@ -324,58 +336,114 @@ void SandTankModel::appendNode(const aiNode& source, const aiScene& scene, int p
         appendNode(*source.mChildren[i], scene, index);
 }
 
-void SandTankModel::draw(const game::TankPose& pose, const glm::vec3& tint,
-    const glm::mat4& view, const glm::mat4& projection,
-    float alpha, TankRenderFilter filter, float redOverlayAlpha)
+void SandTankModel::beginBatch(
+    const glm::mat4& view,
+    const glm::mat4& projection,
+    float alpha,
+    float redOverlayAlpha,
+    bool recolorByLuminance)
 {
     if (!ready())
         return;
+
     glUseProgram(program_);
     render::MainLightShadow().ApplyUniforms(); // [render:shadow]
-    glUniformMatrix4fv(glGetUniformLocation(program_, "view"), 1, GL_FALSE, glm::value_ptr(view));
-    glUniformMatrix4fv(glGetUniformLocation(program_, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
-    const int modelLocation = glGetUniformLocation(program_, "model");
-    const int colorLocation = glGetUniformLocation(program_, "objectColor");
-    const int alphaLocation = glGetUniformLocation(program_, "objectAlpha");
-    const int baseMapLocation = glGetUniformLocation(program_, "u_BaseMap");
-    const int hasBaseMapLocation = glGetUniformLocation(program_, "u_HasBaseMap");
-    if (alphaLocation >= 0)
-        glUniform1f(alphaLocation, alpha);
-    if (baseMapLocation >= 0)
-        glUniform1i(baseMapLocation, 0);
+    if (uniforms_.view >= 0)
+        glUniformMatrix4fv(uniforms_.view, 1, GL_FALSE, glm::value_ptr(view));
+    if (uniforms_.projection >= 0)
+        glUniformMatrix4fv(uniforms_.projection, 1, GL_FALSE, glm::value_ptr(projection));
+    if (uniforms_.objectAlpha >= 0)
+        glUniform1f(uniforms_.objectAlpha, alpha);
+    if (uniforms_.baseMap >= 0)
+        glUniform1i(uniforms_.baseMap, 0);
+    if (uniforms_.redOverlayAlpha >= 0)
+        glUniform1f(uniforms_.redOverlayAlpha, redOverlayAlpha);
+    const int recolorMode = recolorByLuminance ? 1 : 0;
+    if (uniforms_.recolorMode >= 0)
+        glUniform1i(uniforms_.recolorMode, recolorMode);
 
-    const int redLocation = glGetUniformLocation(program_, "redOverlayAlpha");
-    glUniform1f(redLocation, redOverlayAlpha);
-    if (const int parallaxLoc = glGetUniformLocation(program_, "u_ParallaxEnabled"); parallaxLoc >= 0)
-        glUniform1i(parallaxLoc, 0);
-    const glm::mat4 flipYawPi = glm::rotate(glm::mat4{1.0f}, glm::pi<float>(), glm::vec3{0.0f, 1.0f, 0.0f});
+    batchAlpha_ = alpha;
+    batchRedOverlay_ = redOverlayAlpha;
+    batchRecolorMode_ = recolorMode;
+    boundTexture_ = 0;
+    lastHasBaseMap_ = -1;
+    hasLastColor_ = false;
+
     glActiveTexture(GL_TEXTURE0);
+    if (hasSinglePart_)
+    {
+        Part& part = nodes_[singlePartNode_].parts[0];
+        const int hasMap = part.baseTexture != 0 ? 1 : 0;
+        if (uniforms_.hasBaseMap >= 0)
+            glUniform1i(uniforms_.hasBaseMap, hasMap);
+        lastHasBaseMap_ = hasMap;
+        boundTexture_ = part.baseTexture != 0 ? part.baseTexture : fallbackWhiteTex_;
+        glBindTexture(GL_TEXTURE_2D, boundTexture_);
+        part.mesh.Bind();
+    }
+}
+
+void SandTankModel::drawInBatch(
+    const game::TankPose& pose,
+    const glm::vec3& tint,
+    float alpha,
+    TankRenderFilter filter,
+    float redOverlayAlpha,
+    float modelScale,
+    bool recolorByLuminance)
+{
+    if (!ready())
+        return;
+
+    if (alpha != batchAlpha_)
+    {
+        if (uniforms_.objectAlpha >= 0)
+            glUniform1f(uniforms_.objectAlpha, alpha);
+        batchAlpha_ = alpha;
+    }
+    if (redOverlayAlpha != batchRedOverlay_)
+    {
+        if (uniforms_.redOverlayAlpha >= 0)
+            glUniform1f(uniforms_.redOverlayAlpha, redOverlayAlpha);
+        batchRedOverlay_ = redOverlayAlpha;
+    }
+    const int recolorMode = recolorByLuminance ? 1 : 0;
+    if (recolorMode != batchRecolorMode_)
+    {
+        if (uniforms_.recolorMode >= 0)
+            glUniform1i(uniforms_.recolorMode, recolorMode);
+        batchRecolorMode_ = recolorMode;
+    }
+
+    const bool scaled = std::abs(modelScale - 1.0f) > 1e-4f;
+    const glm::mat4 scaleMat = scaled ? glm::scale(glm::mat4{1.0f}, glm::vec3{modelScale}) : glm::mat4{1.0f};
 
     for (std::size_t i = 0; i < nodes_.size(); ++i)
     {
         Node& node = nodes_[i];
-        glm::mat4 world{1.0f};
-        if (rigMode_ == RigMode::HoverEnemy)
+        glm::mat4 world = node.parent < 0
+            ? (scaled ? (pose.bodyWorld * scaleMat) : pose.bodyWorld)
+            : (worlds_[node.parent] * node.local);
+        switch (node.role)
         {
-            world = (node.parent < 0) ? (pose.turretWorld * flipYawPi) : (worlds_[node.parent] * node.local);
-            if (node.name == "Barrel")
-                world = pose.barrelWorld * flipYawPi;
-        }
-        else
-        {
-            world = node.parent < 0 ? pose.bodyWorld : worlds_[node.parent] * node.local;
-            if (node.name == "Turret")
-                world = pose.turretWorld;
-            else if (node.name == "Barrel")
-                world = pose.barrelWorld;
-            else if (node.name.starts_with("RoadWheel_L_"))
-                world *= glm::rotate(glm::mat4{1.0f}, pose.wheelSpinRad.x, glm::vec3{1.0f, 0.0f, 0.0f});
-            else if (node.name.starts_with("RoadWheel_R_"))
-                world *= glm::rotate(glm::mat4{1.0f}, pose.wheelSpinRad.y, glm::vec3{1.0f, 0.0f, 0.0f});
+        case NodeRole::Turret:
+            world = scaled ? (pose.turretWorld * scaleMat) : pose.turretWorld;
+            break;
+        case NodeRole::Barrel:
+            world = scaled ? (pose.barrelWorld * scaleMat) : pose.barrelWorld;
+            break;
+        case NodeRole::RoadWheelL:
+            world *= glm::rotate(glm::mat4{1.0f}, pose.wheelSpinRad.x, glm::vec3{1.0f, 0.0f, 0.0f});
+            break;
+        case NodeRole::RoadWheelR:
+            world *= glm::rotate(glm::mat4{1.0f}, pose.wheelSpinRad.y, glm::vec3{1.0f, 0.0f, 0.0f});
+            break;
+        default:
+            break;
         }
         worlds_[i] = world;
 
-        const bool isBarrel = (node.name == "Barrel");
+        const bool isBarrel = (node.role == NodeRole::Barrel);
         if (filter == TankRenderFilter::BarrelOnly && !isBarrel)
             continue;
         if (filter == TankRenderFilter::NonBarrelOnly && isBarrel)
@@ -384,58 +452,63 @@ void SandTankModel::draw(const game::TankPose& pose, const glm::vec3& tint,
             || (filter == TankRenderFilter::HullOnly && node.upperAssembly))
             continue;
 
-        glUniformMatrix4fv(modelLocation, 1, GL_FALSE, glm::value_ptr(world));
+        if (node.parts.empty())
+            continue;
+
+        glUniformMatrix4fv(uniforms_.model, 1, GL_FALSE, glm::value_ptr(world));
         for (Part& part : node.parts)
         {
-            const glm::vec3 color = part.color * tint;
-            glUniform3fv(colorLocation, 1, glm::value_ptr(color));
-            if (hasBaseMapLocation >= 0)
-                glUniform1i(hasBaseMapLocation, part.baseTexture != 0 ? 1 : 0);
-            glBindTexture(GL_TEXTURE_2D, part.baseTexture != 0 ? part.baseTexture : fallbackWhiteTex_);
+            const glm::vec3 color = recolorByLuminance
+                ? (tint * glm::dot(part.color, glm::vec3{0.299f, 0.587f, 0.114f}))
+                : (part.color * tint);
+            if (!hasLastColor_ || color != lastColor_)
+            {
+                glUniform3fv(uniforms_.objectColor, 1, glm::value_ptr(color));
+                lastColor_ = color;
+                hasLastColor_ = true;
+            }
+            const int hasMap = part.baseTexture != 0 ? 1 : 0;
+            if (hasMap != lastHasBaseMap_)
+            {
+                if (uniforms_.hasBaseMap >= 0)
+                    glUniform1i(uniforms_.hasBaseMap, hasMap);
+                lastHasBaseMap_ = hasMap;
+            }
+            const unsigned int tex = part.baseTexture != 0 ? part.baseTexture : fallbackWhiteTex_;
+            if (tex != boundTexture_)
+            {
+                glBindTexture(GL_TEXTURE_2D, tex);
+                boundTexture_ = tex;
+            }
             part.mesh.Bind();
             glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(part.mesh.m_Indices.size()), GL_UNSIGNED_INT, nullptr);
         }
     }
-    glBindTexture(GL_TEXTURE_2D, 0);
 }
 
-void SandTankModel::drawStatic(const glm::mat4& worldMatrix, const glm::vec3& tint,
-    const glm::mat4& view, const glm::mat4& projection,
-    float alpha, float redOverlayAlpha)
+void SandTankModel::drawStaticInBatch(const glm::mat4& worldMatrix, const glm::vec3& tint)
 {
     if (!ready())
         return;
-    glUseProgram(program_);
-    render::MainLightShadow().ApplyUniforms(); // [render:shadow]
-    glUniformMatrix4fv(glGetUniformLocation(program_, "view"), 1, GL_FALSE, glm::value_ptr(view));
-    glUniformMatrix4fv(glGetUniformLocation(program_, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
-    const int modelLocation = glGetUniformLocation(program_, "model");
-    const int colorLocation = glGetUniformLocation(program_, "objectColor");
-    const int alphaLocation = glGetUniformLocation(program_, "objectAlpha");
-    const int baseMapLocation = glGetUniformLocation(program_, "u_BaseMap");
-    const int hasBaseMapLocation = glGetUniformLocation(program_, "u_HasBaseMap");
-    if (alphaLocation >= 0)
-        glUniform1f(alphaLocation, alpha);
-    if (baseMapLocation >= 0)
-        glUniform1i(baseMapLocation, 0);
-    const int redLocation = glGetUniformLocation(program_, "redOverlayAlpha");
-    if (redLocation >= 0)
-        glUniform1f(redLocation, redOverlayAlpha);
-    if (const int parallaxLoc = glGetUniformLocation(program_, "u_ParallaxEnabled"); parallaxLoc >= 0)
+
+    if (hasSinglePart_)
     {
-        const bool parallaxActive = parallaxEnabled_ && !render::MainLightShadow().InDepthPass();
-        glUniform1i(parallaxLoc, parallaxActive ? 1 : 0);
-        if (parallaxActive)
+        const Part& part = nodes_[singlePartNode_].parts[0];
+        const glm::mat4 world = worldMatrix * singlePartLocal_;
+        glUniformMatrix4fv(uniforms_.model, 1, GL_FALSE, glm::value_ptr(world));
+        const glm::vec3 color = (batchRecolorMode_ != 0)
+            ? (tint * glm::dot(part.color, glm::vec3{0.299f, 0.587f, 0.114f}))
+            : (part.color * tint);
+        if (!hasLastColor_ || color != lastColor_)
         {
-            if (const int camPosLoc = glGetUniformLocation(program_, "u_CameraPos"); camPosLoc >= 0)
-            {
-                const glm::vec3 camPos{glm::inverse(view)[3]};
-                glUniform3fv(camPosLoc, 1, glm::value_ptr(camPos));
-            }
+            glUniform3fv(uniforms_.objectColor, 1, glm::value_ptr(color));
+            lastColor_ = color;
+            hasLastColor_ = true;
         }
+        glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(part.mesh.m_Indices.size()), GL_UNSIGNED_INT, nullptr);
+        return;
     }
 
-    glActiveTexture(GL_TEXTURE0);
     for (std::size_t i = 0; i < nodes_.size(); ++i)
     {
         Node& node = nodes_[i];
@@ -443,19 +516,71 @@ void SandTankModel::drawStatic(const glm::mat4& worldMatrix, const glm::vec3& ti
             ? (worldMatrix * localRootTransform_ * node.local)
             : (worlds_[node.parent] * node.local);
         worlds_[i] = world;
+        if (node.parts.empty())
+            continue;
 
-        glUniformMatrix4fv(modelLocation, 1, GL_FALSE, glm::value_ptr(world));
+        glUniformMatrix4fv(uniforms_.model, 1, GL_FALSE, glm::value_ptr(world));
         for (Part& part : node.parts)
         {
-            const glm::vec3 color = part.color * tint;
-            glUniform3fv(colorLocation, 1, glm::value_ptr(color));
-            if (hasBaseMapLocation >= 0)
-                glUniform1i(hasBaseMapLocation, part.baseTexture != 0 ? 1 : 0);
-            glBindTexture(GL_TEXTURE_2D, part.baseTexture != 0 ? part.baseTexture : fallbackWhiteTex_);
+            const glm::vec3 color = (batchRecolorMode_ != 0)
+                ? (tint * glm::dot(part.color, glm::vec3{0.299f, 0.587f, 0.114f}))
+                : (part.color * tint);
+            if (!hasLastColor_ || color != lastColor_)
+            {
+                glUniform3fv(uniforms_.objectColor, 1, glm::value_ptr(color));
+                lastColor_ = color;
+                hasLastColor_ = true;
+            }
+            const int hasMap = part.baseTexture != 0 ? 1 : 0;
+            if (hasMap != lastHasBaseMap_)
+            {
+                if (uniforms_.hasBaseMap >= 0)
+                    glUniform1i(uniforms_.hasBaseMap, hasMap);
+                lastHasBaseMap_ = hasMap;
+            }
+            const unsigned int tex = part.baseTexture != 0 ? part.baseTexture : fallbackWhiteTex_;
+            if (tex != boundTexture_)
+            {
+                glBindTexture(GL_TEXTURE_2D, tex);
+                boundTexture_ = tex;
+            }
             part.mesh.Bind();
             glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(part.mesh.m_Indices.size()), GL_UNSIGNED_INT, nullptr);
         }
     }
+}
+
+void SandTankModel::endBatch()
+{
+    if (!ready())
+        return;
     glBindTexture(GL_TEXTURE_2D, 0);
+    glBindVertexArray(0);
+    boundTexture_ = 0;
+    lastHasBaseMap_ = -1;
+    hasLastColor_ = false;
+}
+
+void SandTankModel::draw(const game::TankPose& pose, const glm::vec3& tint,
+    const glm::mat4& view, const glm::mat4& projection,
+    float alpha, TankRenderFilter filter, float redOverlayAlpha,
+    float modelScale, bool recolorByLuminance)
+{
+    if (!ready())
+        return;
+    beginBatch(view, projection, alpha, redOverlayAlpha, recolorByLuminance);
+    drawInBatch(pose, tint, alpha, filter, redOverlayAlpha, modelScale, recolorByLuminance);
+    endBatch();
+}
+
+void SandTankModel::drawStatic(const glm::mat4& worldMatrix, const glm::vec3& tint,
+    const glm::mat4& view, const glm::mat4& projection,
+    float alpha, float redOverlayAlpha, bool recolorByLuminance)
+{
+    if (!ready())
+        return;
+    beginBatch(view, projection, alpha, redOverlayAlpha, recolorByLuminance);
+    drawStaticInBatch(worldMatrix, tint);
+    endBatch();
 }
 } // namespace tmpBoxing

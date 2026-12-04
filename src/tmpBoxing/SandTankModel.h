@@ -29,27 +29,57 @@ public:
     SandTankModel(const SandTankModel&) = delete;
     SandTankModel& operator=(const SandTankModel&) = delete;
     bool load(const std::string& path, const std::string& vertexPath, const std::string& fragmentPath);
-    bool loadHoverEnemy(const std::string& path, const std::string& vertexPath, const std::string& fragmentPath);
     bool loadStaticProp(
         const std::string& path,
         const std::string& vertexPath,
         const std::string& fragmentPath,
         const glm::mat4& localRootTransform = glm::mat4{1.0f});
     bool ready() const { return program_ != 0 && !nodes_.empty(); }
-    void setParallaxEnabled(bool enabled) { parallaxEnabled_ = enabled; }
+    void beginBatch(
+        const glm::mat4& view,
+        const glm::mat4& projection,
+        float alpha = 1.0f,
+        float redOverlayAlpha = 0.0f,
+        bool recolorByLuminance = false);
+    void drawInBatch(
+        const game::TankPose& pose,
+        const glm::vec3& tint,
+        float alpha = 1.0f,
+        TankRenderFilter filter = TankRenderFilter::All,
+        float redOverlayAlpha = 0.0f,
+        float modelScale = 1.0f,
+        bool recolorByLuminance = false);
+    void drawStaticInBatch(const glm::mat4& worldMatrix, const glm::vec3& tint);
+    void endBatch();
     void draw(const game::TankPose& pose, const glm::vec3& tint,
         const glm::mat4& view, const glm::mat4& projection,
-        float alpha = 1.0f, TankRenderFilter filter = TankRenderFilter::All, float redOverlayAlpha = 0.0f);
+        float alpha = 1.0f, TankRenderFilter filter = TankRenderFilter::All, float redOverlayAlpha = 0.0f,
+        float modelScale = 1.0f, bool recolorByLuminance = false);
     void drawStatic(const glm::mat4& worldMatrix, const glm::vec3& tint,
         const glm::mat4& view, const glm::mat4& projection,
-        float alpha = 1.0f, float redOverlayAlpha = 0.0f);
+        float alpha = 1.0f, float redOverlayAlpha = 0.0f, bool recolorByLuminance = false);
 
 private:
-    enum class RigMode : std::uint8_t
+    enum class NodeRole : std::uint8_t
     {
-        SandTank = 0,
-        HoverEnemy,
-        StaticProp,
+        Other = 0,
+        Turret,
+        Barrel,
+        RoadWheelL,
+        RoadWheelR,
+    };
+
+    struct UniformLocations
+    {
+        int view{-1};
+        int projection{-1};
+        int model{-1};
+        int objectColor{-1};
+        int objectAlpha{-1};
+        int baseMap{-1};
+        int hasBaseMap{-1};
+        int redOverlayAlpha{-1};
+        int recolorMode{-1};
     };
 
     struct Part
@@ -64,6 +94,7 @@ private:
         int parent{-1};
         glm::mat4 local{1.0f};
         std::string name{};
+        NodeRole role{NodeRole::Other};
         bool upperAssembly{};
         std::vector<Part> parts{};
     };
@@ -71,13 +102,22 @@ private:
     bool buildProgram(const std::string& vertexPath, const std::string& fragmentPath);
     void releaseGpu();
     void appendNode(const aiNode& node, const aiScene& scene, int parent);
-    RigMode rigMode_{RigMode::SandTank};
-    bool parallaxEnabled_{false};
     glm::mat4 localRootTransform_{1.0f};
     unsigned int program_{0};
+    UniformLocations uniforms_{};
     unsigned int fallbackWhiteTex_{0};
     std::vector<unsigned int> ownedTextures_{};
     std::vector<Node> nodes_{};
     std::vector<glm::mat4> worlds_{};
+    bool hasSinglePart_{false};
+    int singlePartNode_{-1};
+    glm::mat4 singlePartLocal_{1.0f};
+    float batchAlpha_{1.0f};
+    float batchRedOverlay_{0.0f};
+    int batchRecolorMode_{0};
+    unsigned int boundTexture_{0};
+    int lastHasBaseMap_{-1};
+    glm::vec3 lastColor_{0.0f};
+    bool hasLastColor_{false};
 };
 } // namespace tmpBoxing

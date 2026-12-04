@@ -191,6 +191,7 @@ private:
         bool heavy = false);
     EnemyEntity* findAliveEnemy(EntityId id);
     const EnemyEntity* findAliveEnemy(EntityId id) const;
+    void gatherCollidersInto(std::vector<TraceCollider>& out, bool interpolated, float alpha) const;
     std::vector<TraceCollider> gatherColliders(bool interpolated, float alpha) const;
     glm::vec3 computeMouseAimPoint(
         const glm::vec2& cursorPos,

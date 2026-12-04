@@ -21,10 +21,16 @@ constexpr float kFloorHalfThickness = 0.25f;
 constexpr float kDrumPrimeSeconds = 0.13f;
 constexpr float kDrumBlastSeconds = 0.36f;
 const glm::vec3 kDrumHalfExtents{0.62f, 0.85f, 0.62f};
+constexpr glm::vec3 kEnemyHullColor{0.78f, 0.16f, 0.12f};
+constexpr float kHeavyEnemyScale = 1.35f;
 
 TankSpec makeArenaEnemySpec()
 {
-    TankSpec spec = makeHoverEnemySpec();
+    TankSpec spec = makeSandTankSpec();
+    spec.comicManeuvers = false;
+    spec.moveSpeed = 6.2f;
+    spec.turnSpeedRad = 7.8f;
+    spec.projectileSpeed = 26.0f;
     spec.maxHp = 75;
     spec.projectileDamage = 10;
     spec.fireCooldownSec = 2.4f;
@@ -33,7 +39,7 @@ TankSpec makeArenaEnemySpec()
 
 TankSpec makeArenaHeavyEnemySpec()
 {
-    constexpr float kScale = 1.35f;
+    constexpr float kScale = kHeavyEnemyScale;
     TankSpec spec = makeSandTankSpec();
     spec.bodyHalfExtents *= kScale;
     spec.bodyLocalOffset *= kScale;
@@ -1294,10 +1300,10 @@ const EnemyEntity* ArenaScene::findAliveEnemy(EntityId id) const
     return nullptr;
 }
 
-std::vector<TraceCollider> ArenaScene::gatherColliders(bool interpolated, float alpha) const
+void ArenaScene::gatherCollidersInto(std::vector<TraceCollider>& colliders, bool interpolated, float alpha) const
 {
-    std::vector<TraceCollider> colliders{};
-    colliders.reserve(4 + walls_.size() + drums_.size() + (1 + enemies_.size()) * 3);
+    colliders.clear();
+    colliders.reserve(4 + ramps_.size() * 2 + walls_.size() + drums_.size() + (1 + enemies_.size()) * 3);
 
     colliders.push_back({kInvalidEntityId, PartKind::Terrain, floorBox_});
     for (const auto& ramp : ramps_)
@@ -1330,7 +1336,12 @@ std::vector<TraceCollider> ArenaScene::gatherColliders(bool interpolated, float 
         colliders.push_back({enemy.id, PartKind::Turret, e.turretOBB});
         colliders.push_back({enemy.id, PartKind::Barrel, e.barrelOBB});
     }
+}
 
+std::vector<TraceCollider> ArenaScene::gatherColliders(bool interpolated, float alpha) const
+{
+    std::vector<TraceCollider> colliders{};
+    gatherCollidersInto(colliders, interpolated, alpha);
     return colliders;
 }
 
@@ -1828,9 +1839,16 @@ std::vector<shared::FXEvent> ArenaScene::consumeEffects()
 
 PreviewFrame ArenaScene::buildFrame(float alpha)
 {
-    displayedColliders_ = gatherColliders(true, alpha);
+    gatherCollidersInto(displayedColliders_, true, alpha);
 
     PreviewFrame frame{};
+    frame.tanks.reserve(1 + enemies_.size());
+    frame.boxes.reserve(
+        walls_.size() + map_.laneMarks.size() + drums_.size() + ramps_.size() * 3
+        + debris_.size() + projectiles_.size() + explosionBursts_.size() * 2
+        + (1 + enemies_.size()) * 6 + 4);
+    frame.lines.reserve(64 + explosionBursts_.size() * 20);
+    frame.shells.reserve(projectiles_.size());
     const auto muzzle = player_.evaluatePose(alpha, rampNear(player_.position()));
     const auto end = muzzle.muzzleOrigin + muzzle.muzzleForward *
         (player_.spec().projectileSpeed * player_.spec().projectileLifetimeSec);
@@ -1957,8 +1975,8 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
             drum.solid() ? shared::BoxModelKind::BarrelIntact : shared::BoxModelKind::BarrelDamaged});
     }
     const OBB barricadeOBB = barricade_.toOBB(alpha);
-    frame.boxes.push_back({makeOBBDrawMatrix(floorBox_), glm::vec3{0.22f, 0.25f, 0.29f}, false, false, true, floorBox_.center, 0.0f,
-        shared::BoxModelKind::FloorTile});
+    frame.boxes.push_back({makeOBBDrawMatrix(floorBox_), glm::vec3{0.22f, 0.25f, 0.29f}, false, false, true, floorBox_.center,
+        glm::length(floorBox_.halfExtents), shared::BoxModelKind::FloorTile});
     for (const auto& ramp : ramps_)
     {
         frame.boxes.push_back({makeOBBDrawMatrix(ramp.deck), {0.76f, 0.56f, 0.22f}, false, false, false,
@@ -2010,18 +2028,16 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
 
     for (const EnemyEntity& enemy : enemies_)
     {
-        const shared::TankModelKind enemyModelKind = enemy.heavy
-            ? shared::TankModelKind::HoverEnemyHeavy
-            : shared::TankModelKind::HoverEnemy;
+        const shared::TankModelKind enemyModelKind = shared::TankModelKind::SandTank;
         const float hpRatio = (enemy.tank.maxHp() > 0)
             ? static_cast<float>(enemy.tank.hp()) / static_cast<float>(enemy.tank.maxHp())
             : 0.0f;
         const glm::vec3 enemyBoxColor = enemy.tank.alive()
-            ? glm::mix(glm::vec3{0.95f, 0.55f, 0.18f}, glm::vec3{0.82f, 0.24f, 0.24f}, hpRatio)
+            ? glm::mix(kEnemyHullColor * 0.65f, kEnemyHullColor, hpRatio)
             : glm::vec3{0.32f, 0.32f, 0.34f};
         const glm::vec3 enemyModelTint = enemy.tank.alive()
-            ? glm::mix(glm::vec3{1.35f, 0.58f, 0.36f}, glm::vec3{1.0f, 1.0f, 1.0f}, hpRatio)
-            : glm::vec3{0.35f, 0.35f, 0.38f};
+            ? glm::mix(kEnemyHullColor * 0.65f, kEnemyHullColor, hpRatio)
+            : glm::vec3{0.28f, 0.28f, 0.30f};
         const bool isSelected = frame.hasZoomSubject && enemy.id == trickshot_.selectedTargetId();
 
         const std::size_t firstEnemyBox = frame.boxes.size();
@@ -2037,6 +2053,8 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
             enemyModelKind);
         const float highlight = std::max(isSelected ? 0.18f : 0.0f, 0.38f * enemy.hitFlashRemaining / 0.22f);
         frame.tanks.back().redOverlayAlpha = highlight;
+        frame.tanks.back().modelScale = enemy.heavy ? kHeavyEnemyScale : 1.0f;
+        frame.tanks.back().recolorByLuminance = true;
         if (highlight > 0.0f)
         {
             for (std::size_t i = firstEnemyBox; i < frame.boxes.size(); ++i)
