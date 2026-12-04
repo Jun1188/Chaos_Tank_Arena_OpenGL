@@ -453,7 +453,8 @@ void SandTankModel::drawInBatch(
     float alpha,
     TankRenderFilter filter,
     float redOverlayAlpha,
-    float modelScale)
+    float modelScale,
+    bool allowRecolor)
 {
     if (!ready())
         return;
@@ -476,8 +477,16 @@ void SandTankModel::drawInBatch(
     const glm::mat4 flipYawPi = (rigMode_ == RigMode::HoverEnemy)
         ? glm::rotate(glm::mat4{1.0f}, glm::pi<float>(), glm::vec3{0.0f, 1.0f, 0.0f})
         : glm::mat4{1.0f};
-    const bool useGrayscale = (rigMode_ == RigMode::SandTank)
+    const bool useGrayscale = allowRecolor && (rigMode_ == RigMode::SandTank)
         && (tint.r < 0.98f || tint.g < 0.98f || tint.b < 0.98f);
+    // The GLB turret skirt (bottom y=0.815) sits below raised hull plates (up to y=0.86) inside its sweep
+    // radius, so some yaws pushed turret corners through the hull, most visibly when a jump tilts the body.
+    // Lift the upper assembly along the turret's up axis for drawing only; physics poses are unchanged.
+    constexpr float kTurretVisualLift = 0.05f;
+    const glm::mat4 upperLift = (rigMode_ == RigMode::SandTank)
+        ? glm::translate(glm::mat4{1.0f},
+              glm::normalize(glm::vec3{pose.turretWorld[1]}) * (kTurretVisualLift * modelScale))
+        : glm::mat4{1.0f};
 
     for (std::size_t i = 0; i < nodes_.size(); ++i)
     {
@@ -499,10 +508,10 @@ void SandTankModel::drawInBatch(
             switch (node.role)
             {
             case NodeRole::Turret:
-                world = scaled ? (pose.turretWorld * scaleMat) : pose.turretWorld;
+                world = upperLift * (scaled ? (pose.turretWorld * scaleMat) : pose.turretWorld);
                 break;
             case NodeRole::Barrel:
-                world = scaled ? (pose.barrelWorld * scaleMat) : pose.barrelWorld;
+                world = upperLift * (scaled ? (pose.barrelWorld * scaleMat) : pose.barrelWorld);
                 break;
             case NodeRole::RoadWheelL:
                 world *= glm::rotate(glm::mat4{1.0f}, pose.wheelSpinRad.x, glm::vec3{1.0f, 0.0f, 0.0f});

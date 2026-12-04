@@ -47,7 +47,8 @@ public:
         float alpha = 1.0f,
         TankRenderFilter filter = TankRenderFilter::All,
         float redOverlayAlpha = 0.0f,
-        float modelScale = 1.0f);
+        float modelScale = 1.0f,
+        bool allowRecolor = true);
     void drawStaticInBatch(const glm::mat4& worldMatrix, const glm::vec3& tint);
     void endBatch();
     void draw(const game::TankPose& pose, const glm::vec3& tint,

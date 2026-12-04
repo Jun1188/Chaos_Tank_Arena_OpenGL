@@ -817,7 +817,8 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
                     1.0f,
                     filter,
                     tank.redOverlayAlpha,
-                    modelScale);
+                    modelScale,
+                    !tank.isPlayer);
             }
             if (batchOpen)
                 rig->endBatch();
@@ -968,12 +969,20 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
                     tankModel_->beginBatch(view, projection, baseAlpha * strength, lock * 0.34f);
                     echoBatchOpen = true;
                 }
+                // Echo the hull path only: keep the turret at the current aim relative to the past hull,
+                // so mouse-driven turret swings do not leave overlapping upper/hull copies.
+                game::TankPose echo = past->pose;
+                const glm::mat4 hullDelta = past->pose.bodyWorld * glm::inverse(now.bodyWorld);
+                echo.turretWorld = hullDelta * now.turretWorld;
+                echo.barrelWorld = hullDelta * now.barrelWorld;
                 tankModel_->drawInBatch(
-                    past->pose,
+                    echo,
                     motionTint,
                     baseAlpha * strength,
                     TankRenderFilter::All,
-                    lock * 0.34f);
+                    lock * 0.34f,
+                    1.0f,
+                    false);
             }
         }
         if (echoBatchOpen)
