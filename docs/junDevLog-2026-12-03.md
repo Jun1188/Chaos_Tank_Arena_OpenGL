@@ -106,3 +106,9 @@
 - 점검 결과: CameraController·Easing·ExternalRenderBackend·ParticleFx::Update/CollectShots 등은 호출처가 없다. TexturedModelDemo·Bloom 톤맵·그림자 토글은 디버그 키 전용이다.
 - 작성되지 않은 부분에는 API 주석만 달았다. `ExternalRenderBackend.h`에는 미구현 표시와 예상 인터페이스를, `ParticleFx.h`에는 Update/CollectShots가 런타임에 호출되지 않는다는 설명을 달았다.
 - 작성됐지만 쓰지 않던 기능 사용: `render::BloomSettings::strength`를 `main.cpp`에서 코믹 비행 중 기본값 +0.55까지 올리고(10/s), 끝나면 기본값으로 되돌린다(3/s). 공용 진입점 변경이므로 PR에서 재성 검토를 받는다.
+- 미사용 render 기능 적용(`main.cpp`만 수정, render 소스는 그대로):
+  - 줌 렌즈: `render::CameraController`를 0(와이드)~1(트릭샷) 렌즈 블렌드로 써서 FOV를 `Easing::easeOutExpo`로 좁힌다(속도 2.6/s). 카메라 위치는 기존 스프링 스플라인을 그대로 쓴다.
+  - 흔들림: 렌즈 킥을 `Easing::Evaluate<Sinc>`(freq 6, decay 5) 포락선으로 바꿨다. 크게 튄 뒤 반대로 살짝 되튀고 0.6초 안에 잦아든다. 위치 흔들림은 `game::CameraShake`를 그대로 쓴다.
+  - 그림자 광원: `ShadowMap::SetLightDirection(-0.5, 1, 0.7)`을 초기화 때 명시했다. 셰이더에 하드코딩된 확산광 방향과 같아야 하므로, 바꿀 때는 tank.fs와 floor.fs도 함께 바꾼다.
+  - 스카이박스: 줌 중에는 `Skybox::setIntensity`로 하늘을 72%까지 어둡게 한다.
+  - 동적광 영구광: 코믹 비행 중 플레이어를 따라다니는 주황 영구광(ttl 0, fadeOut 끔, 반경 7.5 m)을 `Allocate`/`Get`/`Free`로 관리한다. 라운드 재시작의 `Clear()` 뒤에는 핸들이 무효가 되어 다시 할당한다.
