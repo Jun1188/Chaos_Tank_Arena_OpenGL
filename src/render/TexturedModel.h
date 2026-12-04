@@ -72,6 +72,9 @@ namespace render
 		void Draw(Shader& shader, const glm::mat4& world);
 
 		std::size_t PartCount() const { return parts.size(); }
+		// Axis-aligned bounds of all parts in model space (node transforms applied). Valid when Ready().
+		const glm::vec3& BoundsMin() const { return boundsMin; }
+		const glm::vec3& BoundsMax() const { return boundsMax; }
 		MaterialTextures& PartMaterial(std::size_t index) { return parts[index].material; }
 
 	private:
@@ -90,6 +93,8 @@ namespace render
 		std::vector<Part> parts{};
 		std::unordered_map<std::string, unsigned int> texturesLoaded{};	// key: file path or "*N" embedded index
 		std::filesystem::path directory{};
+		glm::vec3 boundsMin{ 0.0f };
+		glm::vec3 boundsMax{ 0.0f };
 		bool flipImages{ true };	// OBJ/FBX: v=0 at bottom -> flip. glTF/GLB: v=0 at top -> no flip.
 	};
 }

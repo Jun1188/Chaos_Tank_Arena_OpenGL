@@ -136,6 +136,11 @@ namespace render
 		return SpawnFlash(pos + glm::vec3{ 0.0f, 0.5f, 0.0f }, glm::vec3{ 1.0f, 0.45f, 0.15f }, 5.0f, 0.45f, 9.0f);
 	}
 
+	LightHandle DynamicLightPool::SpawnDrumExplosion(const glm::vec3& pos)
+	{
+		return SpawnFlash(pos + glm::vec3{ 0.0f, 0.8f, 0.0f }, glm::vec3{ 1.0f, 0.5f, 0.18f }, 6.5f, 0.7f, 12.0f);
+	}
+
 	void DynamicLightPool::Update(float deltaTime)
 	{
 		// Iterate backwards so ReleaseSlot's swap does not skip elements.

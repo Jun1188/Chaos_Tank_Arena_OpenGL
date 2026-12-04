@@ -39,3 +39,9 @@
 - `floor-tile-desert.glb`: 사암 판석. text-to-3d 후 리메시(400 tris). 기본 색 텍스처만 1K JPEG로 남기고(36 MB → 191 KB) 금속 0·거칠기 0.85로 고정했다. 텍스처를 휘도×모래색(1.0,0.86,0.66) 단색으로 재착색했다. 바닥 중앙이 원점이고 크기는 1.0(X)×0.158(Y)×0.962(Z)다.
 - `PreviewRenderer`가 바닥 슬래브 윗면에 8 m 간격으로 0.35 m 두께로 깔며, 타일 회전 없이 같은 방향으로 배치한다. 모델이 없으면 기존 박스 바닥이다.
 - 원본은 `assets/local/meshy-r3/`(Git 제외)에 있다. 1차 프롬프트("flat desert arena floor tile …")는 비행기가 나와 버렸다.
+
+## 2026-12-04 렌더 쪽 파편 연결 (main 병합 후)
+
+- 맵 소품(벽·경사로·바리케이드·차선 표시·바닥 타일)은 위 `PreviewRenderer`의 `SandTankModel` 경로를 그대로 쓴다. 렌더 브랜치에서 따로 만든 `render::PropModels` 맵 소품 경로(`Wall`·`RampDeck` 종류)는 병합 때 빼서 같은 소품을 두 번 그리지 않게 했다.
+- `render::PropModels`(`assets/shaders/props/prop.{vs,fs}`, 그림자·동적 조명)는 날아가는 파편용으로만 남는다. `render::PropDebris`가 FX 이벤트에서 파편을 만든다. 탱크 피격=금속, 정적 지형 착탄=콘크리트.
+- 나무통 폭발 파편은 게임 쪽 `ArenaScene::explodeDrum`이 만든다. 렌더 쪽에서는 나무통 파편을 따로 만들지 않는다.

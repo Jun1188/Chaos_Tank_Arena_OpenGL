@@ -1,6 +1,6 @@
 #pragma once
 #include <render/Easing.h>
-#include <game/TrickshotController.h>
+#include <shared/RenderBridge.h>
 
 namespace render
 {
@@ -10,7 +10,7 @@ namespace render
 		void ZoomSpeed(float speed);
 		void ZoomFrom(float from);
 		void ZoomTo(float to);
-		void Update(game::CameraRequest& request, float deltaTime);
+		void Update(shared::CameraRequest& request, float deltaTime);
 		void Reset(float fov);
 		float CurrentFov() const { return currentFov; }
 

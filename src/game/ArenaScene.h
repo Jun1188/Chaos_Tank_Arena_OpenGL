@@ -124,6 +124,8 @@ public:
     shared::MatchOutcome matchOutcome() const { return matchOutcome_; }
     bool debugOverlay() const { return debugOverlay_; }
     glm::vec2 mapHalfExtents() const { return {floorBox_.halfExtents.x, floorBox_.halfExtents.z}; }
+    // Floor or ramp deck height under a point (read-only; render uses it to place ground scorch marks).
+    float groundHeightAt(const glm::vec3& position) const { return surfaceHeight(position); }
     glm::vec3 boundFollowEye(glm::vec3 eye, const glm::vec3& playerPos) const;
     glm::vec3 fitCamera(const glm::vec3& anchor, const glm::vec3& desired, float& armLength, float dt,
         float wideWeight = 0.0f) const;

@@ -37,6 +37,8 @@ namespace render
 			tmpBoxing::resolveRepoPathString("assets/shaders/particle.vs"),
 			tmpBoxing::resolveRepoPathString("assets/shaders/particle.fs"));
 
+		textures.Create(128);
+
 		// Camera-facing unit quad, expanded by view right/up in the vertex shader.
 		const glm::vec2 corners[4]{ { -0.5f, -0.5f }, { 0.5f, -0.5f }, { -0.5f, 0.5f }, { 0.5f, 0.5f } };
 
@@ -76,6 +78,7 @@ namespace render
 		if (quadVbo) glDeleteBuffers(1, &quadVbo);
 		if (vao) glDeleteVertexArrays(1, &vao);
 		instanceVbo = quadVbo = vao = 0;
+		textures.Destroy();
 		shader.reset();
 		Clear();
 		initialized = false;
@@ -193,6 +196,9 @@ namespace render
 		shader->Bind();
 		shader->SetUniform("view", view);
 		shader->SetUniform("projection", projection);
+		shader->SetUniform("spriteAtlas", 0);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D_ARRAY, textures.Handle());
 		glBindVertexArray(vao);
 
 		const GLsizei alphaCount = static_cast<GLsizei>(alphaList.size());
@@ -208,6 +214,7 @@ namespace render
 			glDrawArraysInstancedBaseInstance(GL_TRIANGLE_STRIP, 0, 4, additiveCount, alphaCount);
 		}
 		glBindVertexArray(0);
+		glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
 
 		// Restore the default state other passes expect.
 		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -261,6 +268,7 @@ namespace render
 					p.sizeEnd = p.sizeStart * 0.3f;
 					p.maxLife = Rand(lifeLo, lifeHi);
 					p.drag = 4.0f;
+					p.shape = ParticleShape::Fire;
 					p.rotation = Rand(0.0f, 2.0f * kPi);
 					p.rotationSpeed = Rand(-3.0f, 3.0f);
 					Emit(p);
@@ -281,6 +289,7 @@ namespace render
 					p.maxLife = Rand(0.35f, 0.75f);
 					p.gravity = 9.8f;
 					p.drag = 1.0f;
+					p.shape = ParticleShape::Spark;
 					Emit(p);
 				}
 			};
@@ -302,7 +311,56 @@ namespace render
 					p.rotation = Rand(0.0f, 2.0f * kPi);
 					p.rotationSpeed = Rand(-0.8f, 0.8f);
 					p.blend = ParticleBlend::Alpha;
-					p.shape = ParticleShape::Puff;
+					p.shape = ParticleShape::Smoke;
+					Emit(p);
+				}
+			};
+
+		// Solid chunks that fly out, fall, bounce on the floor and fade near the end of their life.
+		// color = base color, each piece gets a small random brightness change.
+		auto chunks = [&](int count, const glm::vec3& axis, float spread, float speedLo, float speedHi,
+			const glm::vec3& color, float sizeLo, float sizeHi, float lifeLo, float lifeHi)
+			{
+				for (int i = 0; i < count; ++i)
+				{
+					Particle p{};
+					p.position = e.position + axis * 0.05f;
+					p.velocity = RandDirAround(axis, spread) * Rand(speedLo, speedHi) * s;
+					const glm::vec3 c = color * Rand(0.75f, 1.2f);
+					p.colorStart = { c, 1.0f };
+					p.colorEnd = { c * 0.7f, 0.0f };
+					p.sizeStart = Rand(sizeLo, sizeHi) * s;
+					p.sizeEnd = p.sizeStart * 0.8f;
+					p.maxLife = Rand(lifeLo, lifeHi);
+					p.gravity = 12.0f;
+					p.drag = 0.5f;
+					p.rotation = Rand(0.0f, 2.0f * kPi);
+					p.rotationSpeed = Rand(-14.0f, 14.0f);
+					p.blend = ParticleBlend::Alpha;
+					p.shape = ParticleShape::Debris;
+					Emit(p);
+				}
+			};
+
+		auto dustPuff = [&](int count, const glm::vec3& axis, float speed, const glm::vec3& color, float alpha,
+			float sizeLo, float sizeHi, float lifeLo, float lifeHi)
+			{
+				for (int i = 0; i < count; ++i)
+				{
+					Particle p{};
+					p.position = e.position + RandDir() * 0.15f * s;
+					p.velocity = (RandDirAround(axis, 0.9f) * speed * Rand(0.5f, 1.0f) + glm::vec3{ 0.0f, 0.3f, 0.0f }) * s;
+					p.colorStart = { color, alpha };
+					p.colorEnd = { color * 0.9f, 0.0f };
+					p.sizeStart = Rand(sizeLo, sizeHi) * s;
+					p.sizeEnd = p.sizeStart * 2.6f;
+					p.maxLife = Rand(lifeLo, lifeHi);
+					p.gravity = -0.2f;
+					p.drag = 3.0f;
+					p.rotation = Rand(0.0f, 2.0f * kPi);
+					p.rotationSpeed = Rand(-0.6f, 0.6f);
+					p.blend = ParticleBlend::Alpha;
+					p.shape = ParticleShape::Dust;
 					Emit(p);
 				}
 			};
@@ -341,7 +399,124 @@ namespace render
 				p.gravity = 9.8f;
 				p.rotationSpeed = Rand(-8.0f, 8.0f);
 				p.blend = ParticleBlend::Alpha;
-				p.shape = ParticleShape::Puff;
+				p.shape = ParticleShape::Debris;
+				Emit(p);
+			}
+			break;
+		}
+
+		case FxKind::DrumExplosion:
+		{
+			// Oil drum: bigger, lower and darker than the tank Explosion. ~85 particles per drum,
+			// so a chain of drums 0.13 s apart stays well inside the 4096 pool.
+			// e.position is the drum center; the ground sits roughly one half-height below it.
+			const glm::vec3 up{ 0.0f, 1.0f, 0.0f };
+			const glm::vec3 ground = e.position - glm::vec3{ 0.0f, 0.8f * s, 0.0f };
+
+			Particle core{}; // Big flash.
+			core.position = e.position + glm::vec3{ 0.0f, 0.3f * s, 0.0f };
+			core.colorStart = { 1.0f, 0.92f, 0.65f, 1.0f };
+			core.colorEnd = { 1.0f, 0.35f, 0.05f, 0.0f };
+			core.sizeStart = 1.8f * s;
+			core.sizeEnd = 6.0f * s;
+			core.maxLife = 0.30f;
+			Emit(core);
+
+			// Mushroom column: fire rising in a narrow cone.
+			for (int i = 0; i < 24; ++i)
+			{
+				Particle p{};
+				p.position = e.position + RandDir() * 0.3f * s;
+				p.velocity = RandDirAround(up, 0.55f) * Rand(4.0f, 10.0f) * s;
+				p.colorStart = { 1.0f, Rand(0.6f, 0.85f), 0.25f, 1.0f };
+				p.colorEnd = { 0.9f, 0.18f, 0.03f, 0.0f };
+				p.sizeStart = Rand(0.8f, 1.4f) * s;
+				p.sizeEnd = p.sizeStart * 0.5f;
+				p.maxLife = Rand(0.45f, 0.8f);
+				p.drag = 3.0f;
+				p.gravity = -1.5f; // Hot air keeps lifting.
+				p.rotation = Rand(0.0f, 2.0f * kPi);
+				p.rotationSpeed = Rand(-3.0f, 3.0f);
+				p.shape = ParticleShape::Fire;
+				Emit(p);
+			}
+
+			// Fire ring rolling out along the ground.
+			for (int i = 0; i < 16; ++i)
+			{
+				const float a = (2.0f * kPi * i) / 16.0f + Rand(-0.15f, 0.15f);
+				const glm::vec3 out{ std::cos(a), 0.0f, std::sin(a) };
+				Particle p{};
+				p.position = ground + out * 0.5f * s + glm::vec3{ 0.0f, 0.25f * s, 0.0f };
+				p.velocity = (out * Rand(6.0f, 9.0f) + glm::vec3{ 0.0f, Rand(0.3f, 1.0f), 0.0f }) * s;
+				p.colorStart = { 1.0f, Rand(0.55f, 0.75f), 0.2f, 1.0f };
+				p.colorEnd = { 0.8f, 0.15f, 0.02f, 0.0f };
+				p.sizeStart = Rand(0.7f, 1.0f) * s;
+				p.sizeEnd = p.sizeStart * 0.6f;
+				p.maxLife = Rand(0.35f, 0.55f);
+				p.drag = 4.5f;
+				p.rotation = Rand(0.0f, 2.0f * kPi);
+				p.shape = ParticleShape::Fire;
+				Emit(p);
+			}
+
+			// Thick black oil smoke, slow and long-lived.
+			for (int i = 0; i < 18; ++i)
+			{
+				Particle p{};
+				p.position = e.position + RandDir() * 0.6f * s + glm::vec3{ 0.0f, 0.5f * s, 0.0f };
+				p.velocity = (RandDirAround(up, 0.9f) * Rand(0.8f, 2.2f) + glm::vec3{ 0.0f, 0.8f, 0.0f }) * s;
+				const float g = Rand(0.05f, 0.12f);
+				p.colorStart = { g, g, g, 0.8f };
+				p.colorEnd = { g * 1.5f, g * 1.5f, g * 1.5f, 0.0f };
+				p.sizeStart = Rand(0.9f, 1.4f) * s;
+				p.sizeEnd = p.sizeStart * 3.5f;
+				p.maxLife = Rand(2.0f, 3.0f);
+				p.gravity = -0.5f;
+				p.drag = 1.5f;
+				p.rotation = Rand(0.0f, 2.0f * kPi);
+				p.rotationSpeed = Rand(-0.6f, 0.6f);
+				p.blend = ParticleBlend::Alpha;
+				p.shape = ParticleShape::Smoke;
+				Emit(p);
+			}
+
+			// Brown wood splinters (fall with gravity).
+			for (int i = 0; i < 14; ++i)
+			{
+				Particle p{};
+				p.position = e.position;
+				p.velocity = RandDirAround(up, 1.4f) * Rand(5.0f, 11.0f) * s;
+				const glm::vec3 wood{ Rand(0.32f, 0.45f), Rand(0.20f, 0.27f), Rand(0.10f, 0.14f) };
+				p.colorStart = { wood, 1.0f };
+				p.colorEnd = { wood * 0.6f, 0.0f };
+				p.sizeStart = p.sizeEnd = Rand(0.15f, 0.3f) * s;
+				p.maxLife = Rand(1.0f, 1.6f);
+				p.gravity = 9.8f;
+				p.drag = 0.6f;
+				p.rotationSpeed = Rand(-10.0f, 10.0f);
+				p.blend = ParticleBlend::Alpha;
+				p.shape = ParticleShape::Debris;
+				Emit(p);
+			}
+
+			// Low dust ring on the ground.
+			for (int i = 0; i < 12; ++i)
+			{
+				const float a = (2.0f * kPi * i) / 12.0f + Rand(-0.1f, 0.1f);
+				const glm::vec3 out{ std::cos(a), 0.0f, std::sin(a) };
+				Particle p{};
+				p.position = ground + out * 0.8f * s + glm::vec3{ 0.0f, 0.1f, 0.0f };
+				p.velocity = (out * Rand(3.5f, 5.5f) + glm::vec3{ 0.0f, Rand(0.2f, 0.6f), 0.0f }) * s;
+				p.colorStart = { 0.55f, 0.48f, 0.38f, 0.55f };
+				p.colorEnd = { 0.50f, 0.45f, 0.36f, 0.0f };
+				p.sizeStart = Rand(0.6f, 0.9f) * s;
+				p.sizeEnd = p.sizeStart * 3.0f;
+				p.maxLife = Rand(0.8f, 1.2f);
+				p.drag = 2.5f;
+				p.rotation = Rand(0.0f, 2.0f * kPi);
+				p.blend = ParticleBlend::Alpha;
+				p.shape = ParticleShape::Dust;
 				Emit(p);
 			}
 			break;
@@ -356,6 +531,70 @@ namespace render
 		case FxKind::Smoke:
 			smoke(1, 0.2f, 0.15f, 0.25f, 0.35f, 0.55f, 0.7f);
 			break;
+
+		case FxKind::ImpactDebris:
+		{
+			// Floor-ish normals throw dirt, wall normals throw concrete.
+			const bool floorHit = dir.y > 0.6f;
+			const glm::vec3 material = floorHit ? glm::vec3{ 0.30f, 0.25f, 0.19f } : glm::vec3{ 0.40f, 0.39f, 0.37f };
+			chunks(9, dir, 0.9f, 3.5f, 8.0f, material, 0.12f, 0.24f, 1.2f, 2.0f);   // chunks
+			chunks(14, dir, 1.1f, 5.0f, 11.0f, material, 0.05f, 0.09f, 0.7f, 1.3f); // grit
+			dustPuff(6, dir, 2.2f, material * 1.6f, 0.45f, 0.35f, 0.6f, 0.9f, 1.5f);
+			break;
+		}
+
+		case FxKind::MetalShards:
+		{
+			chunks(8, dir, 1.0f, 4.0f, 10.0f, glm::vec3{ 0.22f, 0.22f, 0.24f }, 0.08f, 0.16f, 0.9f, 1.5f);
+			// Glowing hot bits (additive, so they also feed bloom).
+			for (int i = 0; i < 10; ++i)
+			{
+				Particle p{};
+				p.position = e.position;
+				p.velocity = RandDirAround(dir, 1.1f) * Rand(5.0f, 12.0f) * s;
+				p.colorStart = { 1.0f, 0.62f, 0.25f, 1.0f };
+				p.colorEnd = { 0.6f, 0.12f, 0.02f, 0.0f };
+				p.sizeStart = Rand(0.07f, 0.12f) * s;
+				p.sizeEnd = p.sizeStart * 0.6f;
+				p.maxLife = Rand(0.5f, 1.0f);
+				p.gravity = 11.0f;
+				p.drag = 0.6f;
+				p.rotation = Rand(0.0f, 2.0f * kPi);
+				p.rotationSpeed = Rand(-12.0f, 12.0f);
+				p.shape = ParticleShape::Debris;
+				Emit(p);
+			}
+			break;
+		}
+
+		case FxKind::MuzzleDust:
+		{
+			// Ground blast under the barrel: dust pushed forward and sideways, a few pebbles kicked up.
+			glm::vec3 flat{ dir.x, 0.0f, dir.z };
+			flat = (glm::dot(flat, flat) > 1e-4f) ? glm::normalize(flat) : glm::vec3{ 0.0f, 0.0f, -1.0f };
+			const glm::vec3 side{ -flat.z, 0.0f, flat.x };
+			for (int i = 0; i < 12; ++i)
+			{
+				const float lateral = Rand(-1.0f, 1.0f);
+				const glm::vec3 out = glm::normalize(flat * Rand(0.6f, 1.0f) + side * lateral);
+				Particle p{};
+				p.position = e.position + out * 0.4f * s + glm::vec3{ 0.0f, 0.1f, 0.0f };
+				p.velocity = (out * Rand(3.0f, 6.0f) + glm::vec3{ 0.0f, Rand(0.2f, 0.7f), 0.0f }) * s;
+				p.colorStart = { 0.60f, 0.53f, 0.41f, 0.42f };
+				p.colorEnd = { 0.55f, 0.50f, 0.40f, 0.0f };
+				p.sizeStart = Rand(0.35f, 0.6f) * s;
+				p.sizeEnd = p.sizeStart * 2.8f;
+				p.maxLife = Rand(0.6f, 1.0f);
+				p.drag = 3.0f;
+				p.rotation = Rand(0.0f, 2.0f * kPi);
+				p.blend = ParticleBlend::Alpha;
+				p.shape = ParticleShape::Dust;
+				Emit(p);
+			}
+			chunks(6, glm::normalize(flat + glm::vec3{ 0.0f, 1.2f, 0.0f }), 0.7f, 2.5f, 5.0f,
+				glm::vec3{ 0.30f, 0.25f, 0.19f }, 0.05f, 0.1f, 0.6f, 1.0f);
+			break;
+		}
 
 		case FxKind::Dust:
 			for (int i = 0; i < 18; ++i) // Ring spreading along the ground.
@@ -373,7 +612,7 @@ namespace render
 				p.drag = 2.5f;
 				p.rotation = Rand(0.0f, 2.0f * kPi);
 				p.blend = ParticleBlend::Alpha;
-				p.shape = ParticleShape::Puff;
+				p.shape = ParticleShape::Dust;
 				Emit(p);
 			}
 			break;
