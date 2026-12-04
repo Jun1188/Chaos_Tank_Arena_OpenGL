@@ -1,6 +1,7 @@
 #include "TexturedModel.h"
 
 #include <iostream>
+#include <limits>
 #include <print>
 
 #include <assimp/Importer.hpp>
@@ -175,7 +176,11 @@ namespace render
 		const std::string extension = path.extension().string();
 		flipImages = !(extension == ".glb" || extension == ".gltf" || extension == ".GLB" || extension == ".GLTF");
 
+		boundsMin = glm::vec3{ std::numeric_limits<float>::max() };
+		boundsMax = glm::vec3{ std::numeric_limits<float>::lowest() };
 		ProcessNode(*scene->mRootNode, *scene, glm::mat4{ 1.0f });
+		if (parts.empty())
+			boundsMin = boundsMax = glm::vec3{ 0.0f };
 
 		std::size_t normalMapped = 0;
 		for (const Part& part : parts)
@@ -217,6 +222,9 @@ namespace render
 					? glm::vec2{ source.mTextureCoords[0][v].x, source.mTextureCoords[0][v].y }
 					: glm::vec2{ 0.0f };
 				vertices.push_back(vertex);
+				const glm::vec3 placed{ transform * glm::vec4{ vertex.pos, 1.0f } };
+				boundsMin = glm::min(boundsMin, placed);
+				boundsMax = glm::max(boundsMax, placed);
 			}
 
 			for (unsigned int f = 0; f < source.mNumFaces; ++f)

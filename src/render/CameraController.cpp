@@ -1,6 +1,5 @@
 #include "CameraController.h"
 
-using namespace game;
 namespace render
 {
 
@@ -20,7 +19,7 @@ namespace render
 		zoomT = 0.0f;
 	}
 
-	void CameraController::Update(CameraRequest& request, float deltaTime)
+	void CameraController::Update(shared::CameraRequest& request, float deltaTime)
 	{
 		zoomT = glm::min(zoomT + zoomSpeed * deltaTime, 1.0f);
 		currentFov = glm::mix(zoomFrom, zoomTo, Easing::Evaluate(Easing::easeOutExpo, zoomT));
