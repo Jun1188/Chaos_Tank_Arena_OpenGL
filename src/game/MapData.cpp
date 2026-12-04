@@ -1,5 +1,6 @@
 ﻿#include "game/MapData.h"
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <format>
@@ -59,6 +60,46 @@ struct Reader
     }
 };
 
+// enemies[i].patrolSpline: { "enabled": bool, "closed": bool, "tension": 0..1, "samples": 2..32 }, all optional.
+bool readPatrolSpline(const json::Value& enemy, const std::string& label, MapData::PatrolSpline& out, std::string& error)
+{
+    const json::Value* spec = enemy.find("patrolSpline");
+    if (!spec || spec->isNull())
+        return true;
+    if (!spec->isObject())
+    {
+        error = std::format("{}.patrolSpline must be an object", label);
+        return false;
+    }
+    for (const char* key : {"enabled", "closed"})
+        if (const json::Value* v = spec->find(key); v && !v->isBool())
+        {
+            error = std::format("{}.patrolSpline.{} must be true or false", label, key);
+            return false;
+        }
+    out.enabled = spec->flag("enabled", out.enabled);
+    out.closed = spec->flag("closed", out.closed);
+    if (const json::Value* v = spec->find("tension"))
+    {
+        if (!v->isNumber() || !std::isfinite(v->n) || v->n < 0.0 || v->n > 1.0)
+        {
+            error = std::format("{}.patrolSpline.tension must be a number between 0 and 1", label);
+            return false;
+        }
+        out.tension = static_cast<float>(v->n);
+    }
+    if (const json::Value* v = spec->find("samples"))
+    {
+        if (!v->isNumber() || v->n < 2.0 || v->n > 32.0 || v->n != std::floor(v->n))
+        {
+            error = std::format("{}.patrolSpline.samples must be an integer between 2 and 32", label);
+            return false;
+        }
+        out.samples = static_cast<int>(v->n);
+    }
+    return true;
+}
+
 const json::Value* array(const json::Value& doc, const char* key, std::string& error, bool required = true)
 {
     const json::Value* v = doc.find(key);
@@ -69,6 +110,53 @@ const json::Value* array(const json::Value& doc, const char* key, std::string& e
     return nullptr;
 }
 } // namespace
+
+std::vector<arena_map::Point> samplePatrolSpline(const std::vector<arena_map::Point>& control,
+    const MapData::PatrolSpline& spline, float halfWidth, float halfDepth)
+{
+    const std::size_t n = control.size();
+    if (!spline.enabled || n < 2)
+        return control;
+    const int samples = std::clamp(spline.samples, 2, 32);
+    const float scale = (1.0f - std::clamp(spline.tension, 0.0f, 1.0f)) * 0.5f;
+    const auto at = [&](std::ptrdiff_t i) -> arena_map::Point {
+        const std::ptrdiff_t count = static_cast<std::ptrdiff_t>(n);
+        if (spline.closed)
+            return control[static_cast<std::size_t>(((i % count) + count) % count)];
+        return control[static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(i, 0, count - 1))];
+    };
+    std::vector<arena_map::Point> out;
+    const std::size_t segments = spline.closed ? n : n - 1;
+    for (std::size_t s = 0; s < segments; ++s)
+    {
+        const std::ptrdiff_t i = static_cast<std::ptrdiff_t>(s);
+        const arena_map::Point p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2);
+        const float m1x = (p2.x - p0.x) * scale, m1z = (p2.z - p0.z) * scale;
+        const float m2x = (p3.x - p1.x) * scale, m2z = (p3.z - p1.z) * scale;
+        for (int k = 0; k < samples; ++k)
+        {
+            const float t = static_cast<float>(k) / static_cast<float>(samples);
+            const float t2 = t * t, t3 = t2 * t;
+            const float h00 = 2.0f * t3 - 3.0f * t2 + 1.0f, h10 = t3 - 2.0f * t2 + t;
+            const float h01 = -2.0f * t3 + 3.0f * t2, h11 = t3 - t2;
+            out.push_back({h00 * p1.x + h10 * m1x + h01 * p2.x + h11 * m2x,
+                h00 * p1.z + h10 * m1z + h01 * p2.z + h11 * m2z});
+        }
+    }
+    if (!spline.closed)
+    {
+        out.push_back(control.back());
+        // Walk back without repeating the end points so the cyclic patrol index ping-pongs.
+        for (std::size_t k = out.size() - 2; k >= 1; --k)
+            out.push_back(out[k]);
+    }
+    for (arena_map::Point& p : out)
+    {
+        p.x = std::clamp(p.x, -halfWidth, halfWidth);
+        p.z = std::clamp(p.z, -halfDepth, halfDepth);
+    }
+    return out;
+}
 
 const MapData& builtInMap()
 {
@@ -84,9 +172,11 @@ const MapData& builtInMap()
         m.laneMarks.assign(arena_map::laneMarks.begin(), arena_map::laneMarks.end());
         for (const auto& e : arena_map::enemies)
         {
-            MapData::EnemyDef def{e.spawn, {}};
+            MapData::EnemyDef def{e.spawn, {}, e.type ? e.type : ""};
             for (std::size_t i = 0; i < e.patrolCount; ++i)
-                def.patrol.push_back(arena_map::patrol[e.patrolStart + i]);
+                def.patrolControl.push_back(arena_map::patrol[e.patrolStart + i]);
+            def.patrolSpline = {e.splineEnabled, e.splineClosed, e.splineTension, e.splineSamples};
+            def.patrol = samplePatrolSpline(def.patrolControl, def.patrolSpline, m.width * 0.5f, m.depth * 0.5f);
             m.enemies.push_back(std::move(def));
         }
         return m;
@@ -171,14 +261,31 @@ bool parseMap(const json::Value& doc, MapData& out, std::string& error)
         MapData::EnemyDef def{};
         if (!r.spawn(e, std::format("enemies[{}]", i), def.spawn))
             return false;
+        if (const json::Value* typeVal = e.find("type"))
+        {
+            if (!typeVal->isString())
+            {
+                error = std::format("enemies[{}].type must be a string", i);
+                return false;
+            }
+            if (!typeVal->s.empty() && typeVal->s != "red" && typeVal->s != "heavy" && typeVal->s != "hover")
+            {
+                error = std::format("enemies[{}].type must be 'red', 'heavy', or 'hover'", i);
+                return false;
+            }
+            def.type = typeVal->s;
+        }
         if (const json::Value* patrol = e.find("patrol"); patrol && patrol->isArray())
             for (std::size_t k = 0; k < patrol->arr.size(); ++k)
             {
                 arena_map::Point p{};
                 if (!r.point(patrol->arr[k], std::format("enemies[{}].patrol[{}]", i, k), 0.0f, 0.0f, p))
                     return false;
-                def.patrol.push_back(p);
+                def.patrolControl.push_back(p);
             }
+        if (!readPatrolSpline(e, std::format("enemies[{}]", i), def.patrolSpline, error))
+            return false;
+        def.patrol = samplePatrolSpline(def.patrolControl, def.patrolSpline, r.halfWidth, r.halfDepth);
         m.enemies.push_back(std::move(def));
     }
     if (m.enemies.empty())

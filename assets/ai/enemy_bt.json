@@ -42,7 +42,11 @@
                 "type": "condition",
                 "check": "target_visible",
                 "params": {
-                  "range": 58.0,
+                  "range": 30.0,
+                  "fov_deg": 90.0,
+                  "alert_fov_deg": 200.0,
+                  "alert_range_scale": 1.35,
+                  "near_sense": 3.5,
                   "memory_sec": 7.5
                 }
               },

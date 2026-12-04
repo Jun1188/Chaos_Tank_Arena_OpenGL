@@ -44,6 +44,38 @@ function Read-Spawn($item, [string]$label) {
     return '{' + (Read-Point $item $label 1.6 1.6) + ', ' + (Float-Literal $yaw) + '}'
 }
 
+# Optional enemies[].patrolSpline: { enabled, closed, tension 0..1, samples 2..32 }. Returns the C++ fields
+# appended to arena_map::Enemy (splineEnabled, splineClosed, splineTension, splineSamples).
+function Read-PatrolSpline($enemy) {
+    $enabled = $false
+    $closed = $true
+    $tension = 0.0
+    $samples = 8
+    if ($enemy.PSObject.Properties['patrolSpline'] -and $null -ne $enemy.patrolSpline) {
+        $spec = $enemy.patrolSpline
+        if ($spec -isnot [System.Management.Automation.PSCustomObject]) {
+            throw 'enemy.patrolSpline must be an object.'
+        }
+        if ($spec.PSObject.Properties['enabled']) {
+            if ($spec.enabled -isnot [bool]) { throw 'enemy.patrolSpline.enabled must be true or false.' }
+            $enabled = $spec.enabled
+        }
+        if ($spec.PSObject.Properties['closed']) {
+            if ($spec.closed -isnot [bool]) { throw 'enemy.patrolSpline.closed must be true or false.' }
+            $closed = $spec.closed
+        }
+        if ($spec.PSObject.Properties['tension']) {
+            $tension = Read-Number $spec.tension 'enemy.patrolSpline.tension' 0 1
+        }
+        if ($spec.PSObject.Properties['samples']) {
+            $samples = Read-Number $spec.samples 'enemy.patrolSpline.samples' 2 32
+            if ($samples -ne [Math]::Floor($samples)) { throw 'enemy.patrolSpline.samples must be an integer.' }
+        }
+    }
+    $flags = @($enabled, $closed) | ForEach-Object { if ($_) { 'true' } else { 'false' } }
+    return ($flags -join ', ') + ', ' + (Float-Literal $tension) + ', ' + ([int]$samples).ToString($culture)
+}
+
 function Write-Array([string]$type, [string]$name, [object[]]$rows) {
     $body = ($rows | ForEach-Object { "    $_," }) -join [Environment]::NewLine
     return "inline constexpr std::array<$type, $($rows.Count)> ${name}{{" +
@@ -72,7 +104,15 @@ try {
     $enemies = @(foreach ($enemy in $map.enemies) {
         $offset = $patrol.Count
         foreach ($waypoint in $enemy.patrol) { $patrol.Add('{' + (Read-Point $waypoint 'patrol') + '}') }
-        '{' + (Read-Spawn $enemy 'enemy') + ', ' + $offset + ', ' + ($patrol.Count - $offset) + '}'
+        $enemyType = ''
+        if ($enemy.PSObject.Properties['type'] -and $null -ne $enemy.type -and "$($enemy.type)".Length -gt 0) {
+            $enemyType = "$($enemy.type)".ToLowerInvariant()
+            if ($enemyType -notin @('red', 'heavy', 'hover')) {
+                throw "enemy.type must be 'red', 'heavy', or 'hover' (got '$enemyType')."
+            }
+        }
+        $spline = Read-PatrolSpline $enemy
+        '{' + (Read-Spawn $enemy 'enemy') + ', ' + $offset + ', ' + ($patrol.Count - $offset) + ', "' + $enemyType + '", ' + $spline + '}'
     })
     if ($enemies.Count -lt 1) { throw 'The map must contain at least one enemy.' }
 

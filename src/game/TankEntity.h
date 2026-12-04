@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include <cstdint>
+
 #include "game/Physics.h"
 
 #include <glm/glm.hpp>
@@ -45,8 +47,8 @@ struct TankSpec
 
     bool comicManeuvers{true};
     float moveSpeed{8.5f};
-    float boostSpeedMultiplier{2.15f};
-    float turnSpeedRad{10.0f};
+    float boostSpeedMultiplier{2.85f};
+    float turnSpeedRad{14.0f};
     float airControlAccel{5.5f};
     float gravity{15.5f};
     float manualAimSpeedRad{1.8f};
@@ -76,6 +78,13 @@ struct Projectile
     bool pendingRemoval{false};
 };
 
+enum class ComicImpact : std::uint8_t
+{
+    Hit = 0, // shell impact: fast backward tumbles along the shell path
+    Fire,    // own cannon recoil: a quick back-flip hop
+    Blast,   // explosion: tall launch with twisting spins
+};
+
 class TankEntity
 {
 public:
@@ -99,6 +108,16 @@ public:
     void applyFireRecoil(const glm::vec3& fireForward);
     void applyHitImpulse(const glm::vec3& hitPoint, const glm::vec3& impulseDir);
     void applyBlastVelocity(const glm::vec3& deltaVelocity);
+    // Exaggerated cartoon knockback (ragdoll-sandbox style): a big arc away from the source while the
+    // hull spins a whole number of fast turns, so it lands in its launch orientation.
+    // The impact kind picks the spin: Hit tumbles backward, Fire back-flips, Blast spins up with a twist.
+    // Air control is suspended for a kind-specific time so the arc reads before the player steers again.
+    void applyComicLaunch(ComicImpact impact, const glm::vec3& awayDir, float power = 1.0f);
+    // True for the whole launch arc (until landing), not only while air control is locked.
+    bool isComicLaunched() const { return curr_.airborne && comicFlight_; }
+    // 0..1 while the scripted comic spin is still turning (drives render blur and glow).
+    float comicSpinProgress() const { return comicSpinTotal_ > 1e-4f ? comicSpinRemaining_ / comicSpinTotal_ : 0.0f; }
+    bool isWallRiding() const { return curr_.airborne && wallRiding_; }
     void applyContactImpulse(const glm::vec3& point, const glm::vec3& impulse, bool applyTorque);
     void separateContact(const glm::vec3& displacement, const RampSurface* ramp, const glm::vec2& arenaHalfExtents);
     glm::vec3 contactVelocity() const;
@@ -179,6 +198,18 @@ private:
     float driveBasisYaw_{0.0f};
     glm::vec3 recoilSlideVelXZ_{0.0f};
     float boostBlend_{0.0f};
+    float launchLock_{0.0f};
+    bool comicFlight_{false};
+    glm::vec3 comicSpinAxisLocal_{1.0f, 0.0f, 0.0f};
+    float comicSpinRemaining_{0.0f}; // rad left of the scripted spin
+    float comicSpinTotal_{0.0f};
+    float comicSpinRate_{0.0f};      // rad/s
+    float bankRoll_{0.0f}; // smoothed lean into turns (rad, about the hull's forward axis)
+    bool wallRiding_{false};
+    float wallRideTime_{0.0f};
+    float wallContactGap_{0.0f};
+    glm::vec3 wallNormal_{0.0f, 0.0f, 1.0f};
+    void updateWallRide(const glm::vec3& pushOut, const glm::vec3& moveDirXZ, float moveInputLen, float dt);
     std::mt19937 rng_{std::random_device{}()};
 };
 } // namespace game

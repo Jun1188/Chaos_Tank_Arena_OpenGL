@@ -5,6 +5,8 @@
 #include <glm/glm.hpp>
 #include <deque>
 #include <memory>
+#include <string>
+#include <vector>
 
 class Model;
 class Shader;
@@ -24,26 +26,141 @@ public:
 
     bool init();
     void recordPlayerMotion(const game::PreviewFrame& frame, float dt);
-    void clearPlayerMotion() { playerMotion_.clear(); motionTime_ = 0.0f; controlBlend_ = 0.0f; }
+    void clearPlayerMotion()
+    {
+        playerMotion_.clear();
+        motionTime_ = 0.0f;
+        controlBlend_ = 0.0f;
+        accelBoost_ = 0.0f;
+        hasMotionVelocity_ = false;
+    }
     void draw(const game::PreviewFrame& frame, const glm::mat4& view, const glm::mat4& projection);
     // [render:shadow] depth-only pass: draws opaque tanks/boxes from the light
     void drawShadowCasters(const game::PreviewFrame& frame, const glm::mat4& lightView, const glm::mat4& lightProjection);
     void shutdown();
 
 private:
+    struct Frustum
+    {
+        glm::vec4 planes[6]{};
+        static Frustum fromViewProjection(const glm::mat4& vp);
+        bool intersectsSphere(const glm::vec3& center, float radius) const;
+    };
+
+    // Hides geometry that lies entirely between the camera and the player (view depth) and covers the
+    // player on screen. Anything reaching the player's depth or beyond (a ramp under the player) stays.
+    struct CameraFocusCull
+    {
+        bool active{false};
+        glm::vec3 camPos{0.0f};
+        glm::vec3 focusPos{0.0f};
+        float radius{0.0f};
+        glm::mat4 view{1.0f};
+        glm::mat4 projection{1.0f};
+
+        bool blocksMatrix(const glm::mat4& worldMatrix) const;
+        bool blocksBox(const game::PreviewBoxItem& box) const;
+    };
+
+    struct BasicShaderUniforms
+    {
+        int view{-1};
+        int projection{-1};
+        int model{-1};
+        int color{-1};
+    };
+
+    struct FloorUniforms
+    {
+        int projection{-1};
+        int view{-1};
+        int model{-1};
+        int cameraPos{-1};
+        int albedoMap{-1};
+        int heightMap{-1};
+    };
+
+    struct PropDrawEntry
+    {
+        SandTankModel* model{nullptr};
+        const game::PreviewBoxItem* box{nullptr};
+    };
+
+    struct GhostEntry
+    {
+        float depth{0.0f};
+        const game::PreviewTankItem* tank{nullptr};
+        const game::PreviewBoxItem* box{nullptr};
+    };
+
     struct MotionPose { shared::TankPose pose; float time; };
     std::deque<MotionPose> playerMotion_{};
     float motionTime_{};
     float controlBlend_{}; // eased player drive input that scales the afterimage
+    // Afterimage intensity from hull acceleration: rises fast while speed changes, fades slowly.
+    float accelBoost_{};
+    glm::vec3 motionLastPos_{0.0f};
+    glm::vec3 motionVelocity_{0.0f};
+    bool hasMotionVelocity_{false};
     std::unique_ptr<Shader> shader_{};
     std::unique_ptr<Shader> transparentShader_{};
     std::unique_ptr<Shader> shadowBoxShader_{}; // [render:shadow]
+    BasicShaderUniforms basicUniforms_{};
+    BasicShaderUniforms transparentUniforms_{};
+    BasicShaderUniforms shadowBoxUniforms_{};
     std::unique_ptr<Model> cubeModel_{};
     std::unique_ptr<SandTankModel> tankModel_{};
     std::unique_ptr<SandTankModel> hoverEnemyModel_{};
     std::unique_ptr<SandTankModel> barrelIntactModel_{};
     std::unique_ptr<SandTankModel> barrelDamagedModel_{};
     std::unique_ptr<SandTankModel> projectileModel_{};
+    // Meshy map props (assets/props). Each is normalized to the unit cube at load time.
+    std::unique_ptr<SandTankModel> wallFortModel_{};
+    std::unique_ptr<SandTankModel> wallCoverModel_{};
+    std::unique_ptr<SandTankModel> barricadeModel_{};
+    std::unique_ptr<SandTankModel> rampModel_{};
+    std::unique_ptr<SandTankModel> laneMarkerModel_{};
+    std::unique_ptr<SandTankModel> explosionCoreModel_{}; // temporary VFX meshes (assets/vfx)
+    std::unique_ptr<SandTankModel> shockRingModel_{};
+    std::unique_ptr<SandTankModel> debrisWoodModel_{};
+    std::unique_ptr<SandTankModel> debrisConcreteModel_{};
+    std::unique_ptr<SandTankModel> debrisMetalModel_{};
+
+    // Dedicated arena sand floor plane + POM shader/textures.
+    unsigned int floorProgram_{0};
+    FloorUniforms floorUniforms_{};
+    unsigned int floorVao_{0};
+    unsigned int floorVbo_{0};
+    unsigned int floorAlbedoTex_{0};
+    unsigned int floorHeightTex_{0};
+    std::string floorVsPath_{};
+    std::string floorFsPath_{};
+    bool floorShaderLinked_{false};
+    glm::ivec2 floorAlbedoSize_{0};
+    glm::ivec2 floorHeightSize_{0};
+    mutable bool floorDiagLogged_{false};
+
+    // Reusable per-frame scratch queues (avoid heap reallocations).
+    mutable std::vector<PropDrawEntry> propQueue_{};
+    mutable std::vector<GhostEntry> ghosts_{};
+
+    bool floorReady() const
+    {
+        return floorProgram_ != 0 && floorVao_ != 0 && floorAlbedoTex_ != 0 && floorHeightTex_ != 0;
+    }
+    void initFloorResources();
+    void drawFloorPlane(
+        const game::PreviewBoxItem& box,
+        const glm::mat4& view,
+        const glm::mat4& projection,
+        const glm::vec3& camPos) const;
+    SandTankModel* propModelFor(shared::BoxModelKind kind) const;
+    // Draws a box item inside an active SandTankModel batch (walls tile along their long axis with per-segment culling).
+    void drawPropItemInBatch(
+        SandTankModel& model,
+        const game::PreviewBoxItem& box,
+        const Frustum& frustum,
+        const CameraFocusCull& focusCull) const;
     unsigned int lineVao_{0};
     unsigned int lineVbo_{0};
     bool initialized_{false};

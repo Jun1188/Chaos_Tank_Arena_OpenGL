@@ -1,13 +1,18 @@
 ﻿#pragma once
 
+#include "game/Enemy.h"
 #include "game/MapData.h"
 #include "game/Physics.h"
 #include "game/TankEntity.h"
 #include "game/TimeManager.h"
 #include "game/TrickshotController.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <optional>
+#include <memory>
+#include <random>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <cstdint>
@@ -27,49 +32,8 @@ struct HitRecord
     int damage{0};
 };
 
-enum class EnemyAiMode : std::uint8_t
-{
-    Recovery = 0,
-    HazardShot,
-    RangedCombat,
-    Chase,
-    Patrol,
-};
-
-struct EnemyBrainContext
-{
-    bool playerAlive{true};
-    glm::vec3 playerPos{0.0f};
-    std::span<const TraceCollider> colliders{};
-    std::span<const std::pair<EntityId, OBB>> activeDrums{};
-    EntityId playerId{kInvalidEntityId};
-};
-
-struct EnemyBrainCommand
-{
-    EnemyAiMode mode{EnemyAiMode::Patrol};
-    glm::vec3 worldMoveDirXZ{0.0f};
-    glm::vec3 aimTarget{0.0f, 0.9f, 0.0f};
-    bool fireRequested{false};
-};
-
-struct EnemyEntity
-{
-    EntityId id{kInvalidEntityId};
-    TankEntity tank{};
-    std::vector<glm::vec3> patrolWaypoints{};
-    std::size_t patrolIndex{0};
-    glm::vec3 lastKnownPlayerPos{0.0f};
-    float memoryRemainingSec{0.0f};
-    float recoveryHoldSec{0.0f};
-    float strafePhase{0.0f};
-    float hitFlashRemaining{0.0f};
-    bool hasLastKnownPlayerPos{false};
-    EnemyAiMode lastMode{EnemyAiMode::Patrol};
-    std::string lastNodePath{}; // BT path of the action that produced the last command
-
-    EnemyBrainCommand tickBrain(float dt, const EnemyBrainContext& ctx);
-};
+// Enemy types live in game/Enemy.h (abstract Enemy + RedTankEnemy / HeavyTankEnemy / HoverEnemy).
+using EnemyEntity = Enemy;
 
 struct PropBody
 {
@@ -103,6 +67,14 @@ struct PreviewFrame : shared::RenderFrameSnapshot
     // 0..1 strength of the player's own grounded drive input this tick (0 while locked, airborne or idle).
     // Gates the player afterimage so knockback, flips and blasts do not smear the hull.
     float playerDriveInput{0.0f};
+    // 0..1 motion-blur (afterimage) weight; eased to 0 while game time is slowed (dash slow, trickshot).
+    float motionBlurWeight{1.0f};
+    // 0..1 while the player flies a comic knockback (1 while spinning): enables blur echoes and glow.
+    float playerComicLaunch{0.0f};
+    // Player hull center: the renderer hides obstacles on the camera -> focus segment.
+    glm::vec3 cameraFocusPos{0.0f};
+    float cameraFocusRadius{1.2f};
+    bool hasCameraFocus{false};
 };
 
 struct AimCameraContext
@@ -135,11 +107,19 @@ public:
     glm::vec3 playerInterpolatedPosition(float alpha) const { return player_.interpolatedPosition(alpha); }
     glm::vec3 playerInterpolatedForwardXZ(float alpha) const { return player_.interpolatedForwardXZ(alpha); }
     AimCameraContext cameraAimContext(float alpha) const;
-    const std::vector<EnemyEntity>& enemies() const { return enemies_; }
+    auto enemies() const
+    {
+        return enemies_ | std::views::transform([](const std::unique_ptr<Enemy>& e) -> const Enemy& { return *e; });
+    }
     const std::vector<Projectile>& projectiles() const { return projectiles_; }
     const std::vector<HitRecord>& frameHits() const { return frameHits_; }
     const TrickshotController& trickshot() const { return trickshot_; }
-    float timeScale() const { return trickshot_.timeScale(); }
+    // Dash (Shift) adds a light world slow-mo (down to 0.82x at full boost) on top of the trickshot slow.
+    float timeScale() const
+    {
+        const float dashScale = 1.0f - 0.18f * std::clamp(player_.boostBlend(), 0.0f, 1.0f);
+        return std::min(trickshot_.timeScale(), dashScale);
+    }
     std::uint32_t totalTargetHits() const { return totalTargetHits_; }
     shared::MatchOutcome matchOutcome() const { return matchOutcome_; }
     bool debugOverlay() const { return debugOverlay_; }
@@ -176,12 +156,22 @@ private:
     glm::vec3 editorGroundPoint(const glm::vec3& pos) const;
     bool editorEntityPosition(EntityId id, glm::vec3& out) const;
     EntityId spawnEnemy(
-        const TankSpec& spec,
+        EnemyType type,
         const glm::vec3& groundPos,
         float bodyYawRad,
         std::vector<glm::vec3> patrolWaypoints);
+    // Range over enemies as references (storage is polymorphic unique_ptr).
+    auto enemyView()
+    {
+        return enemies_ | std::views::transform([](std::unique_ptr<Enemy>& e) -> Enemy& { return *e; });
+    }
+    auto enemyView() const
+    {
+        return enemies_ | std::views::transform([](const std::unique_ptr<Enemy>& e) -> const Enemy& { return *e; });
+    }
     EnemyEntity* findAliveEnemy(EntityId id);
     const EnemyEntity* findAliveEnemy(EntityId id) const;
+    void gatherCollidersInto(std::vector<TraceCollider>& out, bool interpolated, float alpha) const;
     std::vector<TraceCollider> gatherColliders(bool interpolated, float alpha) const;
     glm::vec3 computeMouseAimPoint(
         const glm::vec2& cursorPos,
@@ -215,10 +205,12 @@ private:
     void primeDrum(Drum& drum);
     void updateDrums(float dt);
     void explodeDrum(Drum& drum);
+    void stepDebris(float dt);
     void resolveArenaContacts();
 
     TankEntity player_{};
-    std::vector<EnemyEntity> enemies_{};
+    std::vector<std::unique_ptr<Enemy>> enemies_{};
+    float motionBlurWeight_{1.0f};
     std::vector<Projectile> projectiles_{};
     std::vector<shared::FXEvent> effects_{};
     std::vector<HitRecord> frameHits_{};
@@ -234,6 +226,21 @@ private:
     };
 
     std::vector<ExplosionBurst> explosionBursts_{};
+    struct DebrisPiece
+    {
+        glm::vec3 prevPos{0.0f};
+        glm::vec3 pos{0.0f};
+        glm::quat prevRot{1.0f, 0.0f, 0.0f, 0.0f};
+        glm::quat rot{1.0f, 0.0f, 0.0f, 0.0f};
+        glm::vec3 velocity{0.0f};
+        glm::vec3 angularVel{0.0f};
+        glm::vec3 size{0.5f};
+        shared::BoxModelKind kind{shared::BoxModelKind::DebrisWood};
+        float age{0.0f};
+        float lifetime{3.5f};
+    };
+    std::vector<DebrisPiece> debris_{};
+    std::mt19937 rng_{std::random_device{}()};
     glm::vec3 worldAimPoint_{0.0f, 0.9f, -10.0f};
     glm::vec2 lastCursorPos_{640.0f, 360.0f};
     EntityId hoveredEnemyId_{kInvalidEntityId};
@@ -247,8 +254,6 @@ private:
     bool pendingRestartNotice_{false};
     // Bumped whenever scene state may change outside const queries; keys the camera blocker cache.
     std::uint64_t stateRevision_{0};
-    mutable std::vector<OBB> cameraBlockers_{};
-    mutable std::uint64_t cameraBlockersRevision_{~std::uint64_t{0}};
     friend void runCp04UnitChecks();
     friend void runCp05UnitChecks();
 };

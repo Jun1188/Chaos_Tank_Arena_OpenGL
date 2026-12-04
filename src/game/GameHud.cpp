@@ -139,6 +139,8 @@ bool GameHud::init()
     if (program_ == 0)
         return false;
 
+    orthoLoc_ = glGetUniformLocation(program_, "u_Ortho");
+
     glGenVertexArrays(1, &vao_);
     glGenBuffers(1, &vbo_);
     glBindVertexArray(vao_);
@@ -170,6 +172,7 @@ void GameHud::shutdown()
         glDeleteProgram(program_);
         program_ = 0;
     }
+    orthoLoc_ = -1;
     vboCapacity_ = 0;
 }
 
@@ -518,7 +521,8 @@ void GameHud::draw(const shared::RenderFrameSnapshot& frame, const shared::Prese
 
     const glm::mat4 ortho = glm::ortho(0.0f, winW, winH, 0.0f, -1.0f, 1.0f);
     glUseProgram(program_);
-    glUniformMatrix4fv(glGetUniformLocation(program_, "u_Ortho"), 1, GL_FALSE, glm::value_ptr(ortho));
+    if (orthoLoc_ >= 0)
+        glUniformMatrix4fv(orthoLoc_, 1, GL_FALSE, glm::value_ptr(ortho));
 
     glBindVertexArray(vao_);
     glBindBuffer(GL_ARRAY_BUFFER, vbo_);

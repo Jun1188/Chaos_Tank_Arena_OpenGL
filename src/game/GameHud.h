@@ -26,6 +26,7 @@ private:
     };
 
     unsigned int program_{0};
+    int orthoLoc_{-1};
     unsigned int vao_{0};
     unsigned int vbo_{0};
     std::size_t vboCapacity_{0};

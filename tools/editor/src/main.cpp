@@ -14,6 +14,7 @@
 #endif
 
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 
@@ -31,6 +32,42 @@ AppState gState;
 void glfwErrorCallback(int error, const char* description)
 {
     std::fprintf(stderr, "GLFW Error %d: %s\n", error, description ? description : "");
+}
+
+std::string fontPath(const char* fileName)
+{
+    const char* winDir = std::getenv("WINDIR");
+    std::string dir = (winDir && *winDir) ? winDir : "C:/Windows";
+    return dir + "/Fonts/" + fileName;
+}
+
+// Korean UI font. With the dynamic font atlas (ImGui 1.92+, OpenGL3 backend) glyphs are rasterized on demand,
+// so no glyph range list is passed: every Hangul syllable, jamo and symbol in the font is available.
+// Segoe UI Symbol is merged as a fallback for symbols Malgun Gothic lacks (arrows, check marks, shapes).
+void loadFonts(ImGuiIO& io)
+{
+    std::error_code ec;
+    ImFont* font = nullptr;
+    for (const char* name : {"malgun.ttf", "gulim.ttc"})
+    {
+        const std::string path = fontPath(name);
+        if (std::filesystem::exists(path, ec) && !ec)
+            font = io.Fonts->AddFontFromFileTTF(path.c_str(), 16.0f, nullptr, nullptr);
+        if (font)
+            break;
+    }
+    if (!font)
+    {
+        io.Fonts->AddFontDefault();
+        return;
+    }
+    const std::string symbolPath = fontPath("seguisym.ttf");
+    if (std::filesystem::exists(symbolPath, ec) && !ec)
+    {
+        ImFontConfig merge;
+        merge.MergeMode = true;
+        io.Fonts->AddFontFromFileTTF(symbolPath.c_str(), 16.0f, &merge, nullptr);
+    }
 }
 
 void sendSimpleOp(LiveClient& client, const char* op)
@@ -58,6 +95,9 @@ void drawTopMenuBar(LiveClient& client, double now)
     ImGui::Separator();
     const std::string gameName = client.hasTelemetry() ? client.telemetry().str("game", "Unknown") : "-";
     ImGui::Text("게임: %s", gameName.c_str());
+
+    ImGui::Separator();
+    drawRecompileMenuItem(client);
 
     ImGui::Separator();
     if (ImGui::SmallButton("일시정지"))
@@ -146,13 +186,7 @@ int main()
     style.WindowRounding = 4.0f;
     style.FrameRounding = 3.0f;
 
-    std::error_code ec;
-    const char* koreanFontPath = "C:/Windows/Fonts/malgun.ttf";
-    ImFont* loadedFont = nullptr;
-    if (std::filesystem::exists(koreanFontPath, ec) && !ec)
-        loadedFont = io.Fonts->AddFontFromFileTTF(koreanFontPath, 16.0f, nullptr, io.Fonts->GetGlyphRangesKorean());
-    if (!loadedFont)
-        io.Fonts->AddFontDefault();
+    loadFonts(io);
 
     if (!ImGui_ImplGlfw_InitForOpenGL(window, true))
     {
@@ -192,6 +226,7 @@ int main()
         drawEntitiesPanel(client);
         drawBtPanel(client);
         drawMapPanel(client);
+        drawBuildPanel(client);
 
         ImGui::Render();
 
@@ -206,6 +241,7 @@ int main()
         glfwSwapBuffers(window);
     }
 
+    shutdownBuildPanel();
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();

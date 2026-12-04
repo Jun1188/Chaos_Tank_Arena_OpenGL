@@ -11,10 +11,22 @@ namespace game
 {
 struct MapData
 {
+    // Optional smoothing of a patrol path (arena.json enemies[].patrolSpline).
+    struct PatrolSpline
+    {
+        bool enabled{false};
+        bool closed{true};   // true: loop back to the first waypoint, false: ping-pong along the path
+        float tension{0.0f}; // 0 = Catmull-Rom, 1 = straight segments
+        int samples{8};      // points per segment
+    };
+
     struct EnemyDef
     {
         arena_map::Spawn spawn{};
-        std::vector<arena_map::Point> patrol;
+        std::vector<arena_map::Point> patrol; // path the enemy follows (sampled spline when patrolSpline.enabled)
+        std::string type{};
+        std::vector<arena_map::Point> patrolControl; // waypoints as authored in arena.json
+        PatrolSpline patrolSpline{};
     };
 
     float width{96.0f};
@@ -28,6 +40,12 @@ struct MapData
     std::vector<EnemyDef> enemies;
     std::string source{"built-in"};
 };
+
+// Samples a cardinal (Catmull-Rom) spline through `control`. Closed paths wrap; open paths are returned
+// forward then backward so cycling the list ping-pongs. Points are clamped to the arena bounds.
+// tools/editor/src/MapPanel.cpp draws the same curve (keep the two in sync).
+std::vector<arena_map::Point> samplePatrolSpline(const std::vector<arena_map::Point>& control,
+    const MapData::PatrolSpline& spline, float halfWidth, float halfDepth);
 
 // Map compiled into the executable.
 const MapData& builtInMap();

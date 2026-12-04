@@ -25,6 +25,8 @@
 #include "render/TexturedModelDemo.h" // [render:textured]
 #include "render/Bloom.h" // [render:bloom]
 #include "render/ShadowMap.h" // [render:shadow]
+#include "render/CameraController.h" // [render:camera] eased zoom-lens blend
+#include "render/Easing.h" // [render:easing] Sinc lens-kick envelope
 #include "tmpBoxing/PreviewRenderer.h"
 
 namespace
@@ -60,7 +62,16 @@ struct RuntimeState
     float cameraBlendPhase{};
     float cameraBlendVelocity{};
     float presentedFov{45.0f};
+    float boostFov{0.0f}; // smoothed dash FOV widening (degrees)
     game::CameraShake cameraShake{};
+    // [render:camera] Zoom lens blend 0 (wide) .. 1 (trickshot), eased with Easing::easeOutExpo.
+    render::CameraController zoomLens{};
+    bool zoomLensIn{false};
+    // [render:easing] Lens kick: a decaying sinc bounce instead of a plain spring.
+    float lensKickAmp{0.0f};
+    float lensKickTime{10.0f};
+    // [render:dynamiclight] Persistent warm light that follows the player during a comic knockback.
+    render::LightHandle comicLight{};
     std::deque<shared::CameraPathSample> cameraPath{};
     float cameraPathTimer{};
     glm::vec3 mainCamPos{1.6f, 10.6f, 23.5f};
@@ -110,6 +121,10 @@ glm::vec3 orbitDirection(float yaw, float pitch)
     return {-std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch)};
 }
 
+// Max offset of the player from the screen center in the wide follow view (radians).
+constexpr float kFrameYaw = 0.40f;
+constexpr float kFramePitch = 0.24f;
+
 void updateManualCamera(float rawDt)
 {
     auto& runtime = g_Runtime;
@@ -133,7 +148,10 @@ void updateManualCamera(float rawDt)
     runtime.smoothedAirHeight = glm::mix(runtime.smoothedAirHeight, height, blend);
     const float hopSuppression = recoilHop ? ctx.heightAboveGround * 0.85f : 0.0f;
     const glm::vec3 anchor = ctx.playerPos - glm::vec3{0.0f, runtime.smoothedAirHeight * 0.38f + hopSuppression, 0.0f};
-    game::stepFollowSpline(runtime.quarterAnchorPos, runtime.followVelocity, anchor, rawDt);
+    // Knockback launches move the hull far faster than driving: tighten the rig so it never falls behind.
+    const bool launched = runtime.scene.player().isComicLaunched();
+    game::stepFollowSpline(runtime.quarterAnchorPos, runtime.followVelocity, anchor, rawDt,
+        launched ? 0.20f : 0.30f, launched ? 1.1f : 2.2f);
     runtime.smoothedMotionSpread = glm::mix(
         runtime.smoothedMotionSpread, std::clamp(ctx.planarSpeed / 12.0f, 0.0f, 1.0f), blend);
 
@@ -146,9 +164,47 @@ void updateManualCamera(float rawDt)
     const glm::vec3 visualAnchor = ctx.playerPos + glm::vec3{0.0f, 2.05f, 0.0f};
     float probeArm = runtime.cameraArmLength;
     runtime.mainCamPos = runtime.scene.fitCamera(visualAnchor, runtime.followEye, probeArm, 0.0f);
-    const glm::vec3 aim = orbitDirection(runtime.aimYaw, runtime.aimPitch);
+    // The mouse steers the view, but the player always stays framed (no staring at the outer walls).
+    const glm::vec3 aim = game::keepSubjectInFrame(runtime.mainCamPos,
+        orbitDirection(runtime.aimYaw, runtime.aimPitch), visualAnchor, kFrameYaw, kFramePitch);
+    // Do not bank hidden pitch beyond the frame limit, so reversing the mouse responds at once.
+    const float framedPitchLimit = std::asin(std::clamp(aim.y, -1.0f, 1.0f)) + 0.02f;
+    runtime.aimPitch = std::max(-0.72f, std::min(runtime.aimPitch, framedPitchLimit));
     runtime.mainCamLookAt = runtime.scene.constrainCameraLook(
         runtime.mainCamPos, runtime.mainCamPos + aim * 22.0f, visualAnchor);
+}
+
+// Shake budget: only moments that change the player's situation shake the view (getting hit,
+// a nearby blast, an explosion jump, a hard landing). Routine actions such as firing get a lens
+// kick at most, so the frame stays steady while driving and shooting.
+// Positional shake stays on game::CameraShake; the lens kick uses a Sinc envelope (render/Easing.h).
+void kickCamera(RuntimeState& runtime, float amount, float lensKick)
+{
+    runtime.cameraShake.impulse(amount, 0.0f);
+    if (lensKick <= 0.0f)
+        return;
+    const float remaining = runtime.lensKickAmp * std::exp(-6.0f * runtime.lensKickTime);
+    runtime.lensKickAmp = std::max(remaining, lensKick);
+    runtime.lensKickTime = 0.0f;
+}
+
+float lensKickDegrees(const RuntimeState& runtime)
+{
+    // Sinc(freq 6, decay 5): full kick at t=0, then a small opposite bounce that settles in ~0.6 s.
+    constexpr Sinc kLensBounce{6.0f, 5.0f};
+    if (runtime.lensKickTime > 0.9f)
+        return 0.0f;
+    return runtime.lensKickAmp * Easing::Evaluate(kLensBounce, runtime.lensKickTime);
+}
+
+float blastShakeFor(const glm::vec3& blast, const glm::vec3& player)
+{
+    constexpr float kReach = 11.0f;
+    const float distance = glm::distance(blast, player);
+    if (distance >= kReach)
+        return 0.0f;
+    const float falloff = 1.0f - distance / kReach;
+    return 0.55f * falloff * falloff;
 }
 
 // Fixed ticks own burst creation. Drawing another camera only reads the resulting pools.
@@ -159,6 +215,7 @@ void updateFrameEffects(float rawDt)
     const float scaledDt = rawDt * runtime.latestFrame.trickshot.timeScale;
     particles.Update(scaledDt);
     runtime.cameraShake.advance(rawDt);
+    runtime.lensKickTime += rawDt;
     for (const auto& event : runtime.scene.consumeEffects())
     {
         render::FxKind kind = render::FxKind::ImpactSpark;
@@ -168,23 +225,26 @@ void updateFrameEffects(float rawDt)
             kind = render::FxKind::MuzzleFlash;
             runtime.dynamicLights.SpawnMuzzleFlash(event.position);
             if (event.sourceId == runtime.scene.player().id())
-                runtime.cameraShake.impulse(0.58f, 1.1f);
+                kickCamera(runtime, 0.0f, 0.35f); // lens kick only: firing is routine
             break;
         case shared::FXKind::Takeoff:
-            runtime.cameraShake.impulse(0.24f * event.scale, 0.38f);
+            kickCamera(runtime, 0.22f * event.scale, 0.30f);
             [[fallthrough]];
         case shared::FXKind::HitTank:
-            if (event.targetId == runtime.scene.player().id())
-                runtime.cameraShake.impulse(0.64f, 0.85f);
+            if (event.kind == shared::FXKind::HitTank && event.targetId == runtime.scene.player().id())
+                kickCamera(runtime, 0.60f, 0.55f); // the big one: the player got hit
             [[fallthrough]];
         case shared::FXKind::Explosion:
+            if (event.kind == shared::FXKind::Explosion)
+                kickCamera(runtime, blastShakeFor(event.position, runtime.latestFrame.playerPos), 0.0f);
             kind = render::FxKind::Explosion;
             runtime.dynamicLights.SpawnExplosion(event.position);
             break;
         case shared::FXKind::Landing:
             kind = render::FxKind::Dust;
+            // Landing events are only emitted for hard slams (descent > 7.5 m/s).
             if (event.sourceId == runtime.scene.player().id())
-                runtime.cameraShake.impulse(0.22f, 0.36f);
+                kickCamera(runtime, 0.25f, 0.20f);
             break;
         case shared::FXKind::Impact: break;
         }
@@ -221,6 +281,11 @@ void resetArenaCamera(Camera& cam)
     g_Runtime.followVelocity = glm::vec3{0.0f};
     g_Runtime.cameraBlendPhase = g_Runtime.cameraBlendVelocity = 0.0f;
     g_Runtime.cameraShake = {};
+    g_Runtime.lensKickAmp = 0.0f;
+    g_Runtime.lensKickTime = 10.0f;
+    g_Runtime.zoomLens.ZoomSpeed(2.6f);
+    g_Runtime.zoomLens.Reset(0.0f);
+    g_Runtime.zoomLensIn = false;
     g_Runtime.cameraPath.clear();
     g_Runtime.cameraPathTimer = 0.0f;
     g_Runtime.aimPitch = -0.12f;
@@ -232,6 +297,7 @@ void resetArenaCamera(Camera& cam)
     g_Runtime.smoothedMotionSpread = 0.0f;
     g_Runtime.mainCamFovDeg = 45.0f;
     g_Runtime.presentedFov = g_Runtime.mainCamFovDeg;
+    g_Runtime.boostFov = 0.0f;
     cam.RefWorldUp({0.0f, 1.0f, 0.0f});
     updateManualCamera(0.0f);
     cam.PlaceAt(g_Runtime.mainCamPos);
@@ -263,8 +329,9 @@ void presentArenaCamera(Camera& camera, float renderAlpha, float dt)
     frame.zoomAlphaFade = zoom.weight;
     const glm::vec3 safeEye = runtime.scene.fitCamera(playerAnchor, zoom.value, runtime.cameraArmLength, dt,
         1.0f - zoom.weight);
-    const glm::vec3 wideLook = runtime.scene.constrainCameraLook(
-        safeEye, safeEye + orbitDirection(runtime.aimYaw, runtime.aimPitch) * 22.0f, playerAnchor);
+    const glm::vec3 wideDir = game::keepSubjectInFrame(safeEye,
+        orbitDirection(runtime.aimYaw, runtime.aimPitch), playerAnchor, kFrameYaw, kFramePitch);
+    const glm::vec3 wideLook = runtime.scene.constrainCameraLook(safeEye, safeEye + wideDir * 22.0f, playerAnchor);
     const glm::vec3 tightLook = runtime.scene.constrainCameraLook(safeEye, request.lookAt, playerAnchor);
     const glm::quat wideRotation = game::cameraOrientation(safeEye, wideLook);
     const glm::quat tightRotation = game::cameraOrientation(safeEye, tightLook);
@@ -276,20 +343,37 @@ void presentArenaCamera(Camera& camera, float renderAlpha, float dt)
 
     // Impulses are view-space offsets. They never feed the follow pivot or game aim.
     const glm::vec2 shake = runtime.cameraShake.sample();
-    const glm::quat angularShake = glm::angleAxis(0.009f * shake.x, glm::vec3{0, 1, 0})
-        * glm::angleAxis(0.010f * shake.y, glm::vec3{1, 0, 0})
-        * glm::angleAxis(0.006f * shake.x, glm::vec3{0, 0, 1});
+    // Shake fires only at key moments, so each one may read clearly (low-frequency, quick decay).
+    const glm::quat angularShake = glm::angleAxis(0.0085f * shake.x, glm::vec3{0, 1, 0})
+        * glm::angleAxis(0.0095f * shake.y, glm::vec3{1, 0, 0}); // no roll: the horizon stays level
     pose.rotation = glm::normalize(baseRotation * angularShake);
     pose.position = safeEye;
     if (glm::dot(shake, shake) > 1e-6f)
     {
-        const glm::vec3 offset = baseRotation * glm::vec3{0.075f * shake.x, 0.09f * shake.y, 0.0f};
+        const glm::vec3 offset = baseRotation * glm::vec3{0.07f * shake.x, 0.08f * shake.y, 0.0f};
         float shakeArm = -1.0f;
         pose.position = runtime.scene.fitCamera(safeEye, safeEye + offset, shakeArm, 0.0f);
     }
 
     const float zoomFov = runtime.scene.trickshot().config().subFovDeg;
-    runtime.presentedFov = glm::mix(runtime.mainCamFovDeg, zoomFov, zoom.weight) + runtime.cameraShake.fovKick;
+    // Dash speed reads through a smooth lens widening rather than extra shake.
+    const float boostFovTarget = 8.0f * std::clamp(frame.boostRatio, 0.0f, 1.0f)
+        * std::clamp(runtime.smoothedMotionSpread * 1.4f, 0.0f, 1.0f);
+    runtime.boostFov = glm::mix(runtime.boostFov, boostFovTarget, 1.0f - std::exp(-(boostFovTarget > runtime.boostFov ? 6.0f : 3.0f) * dt));
+    // [render:camera] The lens narrows with easeOutExpo (fast in, soft stop) while the eye follows the spline.
+    if (zoomRequested != runtime.zoomLensIn)
+    {
+        runtime.zoomLensIn = zoomRequested;
+        runtime.zoomLens.ZoomFrom(runtime.zoomLens.CurrentFov());
+        runtime.zoomLens.ZoomTo(zoomRequested ? 1.0f : 0.0f);
+    }
+    game::CameraRequest lensScratch{};
+    runtime.zoomLens.Update(lensScratch, dt);
+    const float lensBlend = std::clamp(runtime.zoomLens.CurrentFov(), 0.0f, 1.0f);
+    runtime.presentedFov = glm::mix(runtime.mainCamFovDeg + runtime.boostFov, zoomFov, lensBlend)
+        + lensKickDegrees(runtime);
+    // [render:skybox] Dim the sky while zoomed so the target reads against it.
+    runtime.skybox.setIntensity(glm::mix(1.0f, 0.72f, lensBlend));
     camera.PlaceAt(pose.position);
     camera.RefWorldUp(pose.up());
     camera.FocusAt(pose.position + pose.forward());
@@ -379,6 +463,9 @@ void Application::OnInit()
     g_Runtime.scene.reset(shared::MatchOutcome::Title);
     const glm::vec2 mapExtent = g_Runtime.scene.mapHalfExtents();
     render::MainLightShadow().SetCoverage({0.0f, 1.5f, 0.0f}, std::max(mapExtent.x, mapExtent.y) + 6.0f);
+    // [render:shadow] One sun for shadows and diffuse: tank.fs / floor.fs read u_ShadowLightDir,
+    // so changing this direction moves both the lit sides and the shadows together.
+    render::MainLightShadow().SetLightDirection({-0.5f, 1.0f, 0.7f});
     resetArenaCamera(m_Cameras[0]);
     g_Runtime.latestFrame = g_Runtime.scene.buildFrame(0.0f);
 
@@ -514,7 +601,7 @@ void Application::Update()
     else
     {
         g_Runtime.aimYaw = wrapAnglePiMain(g_Runtime.aimYaw - rawMouseDelta.x * 0.0032f);
-        g_Runtime.aimPitch = std::clamp(g_Runtime.aimPitch - rawMouseDelta.y * 0.0018f, -0.72f, 0.34f);
+        g_Runtime.aimPitch = std::clamp(g_Runtime.aimPitch - rawMouseDelta.y * 0.0018f, -0.72f, 0.26f);
     }
     updateManualCamera(0.0f);
 
@@ -581,6 +668,42 @@ void Application::Update()
 
     g_Runtime.latestFrame = g_Runtime.scene.buildFrame(renderAlpha);
     g_Runtime.previewRenderer.recordPlayerMotion(g_Runtime.latestFrame, clampedRawDt);
+    {
+        // [game:comic-bloom] Uses render::BloomSettings::strength: stronger bloom while the player flies a
+        // comic knockback (the HDR spin trail glows), eased back to the default strength afterward.
+        static const float kBaseBloomStrength = render::BloomSettings{}.strength;
+        float& bloomStrength = g_Runtime.bloom.Settings().strength;
+        const float bloomTarget = kBaseBloomStrength + 0.55f * g_Runtime.latestFrame.playerComicLaunch;
+        const float bloomRate = bloomTarget > bloomStrength ? 10.0f : 3.0f;
+        bloomStrength += (bloomTarget - bloomStrength) * (1.0f - std::exp(-bloomRate * clampedRawDt));
+
+        // [render:dynamiclight] Persistent light (ttl <= 0, freed manually) riding with the comic launch.
+        const float comic = g_Runtime.latestFrame.playerComicLaunch;
+        render::PointLightDesc* glow = g_Runtime.dynamicLights.Get(g_Runtime.comicLight); // null after Clear()
+        if (comic > 0.01f && g_Runtime.latestFrame.playerHp > 0)
+        {
+            if (!glow)
+            {
+                render::PointLightDesc desc{};
+                desc.color = glm::vec3{1.0f, 0.62f, 0.28f};
+                desc.radius = 7.5f;
+                desc.ttl = 0.0f;
+                desc.fadeOut = false;
+                g_Runtime.comicLight = g_Runtime.dynamicLights.Allocate(desc);
+                glow = g_Runtime.dynamicLights.Get(g_Runtime.comicLight);
+            }
+            if (glow)
+            {
+                glow->position = g_Runtime.latestFrame.playerPos + glm::vec3{0.0f, 1.2f, 0.0f};
+                glow->intensity = 2.4f * comic;
+            }
+        }
+        else if (glow)
+        {
+            g_Runtime.dynamicLights.Free(g_Runtime.comicLight);
+            g_Runtime.comicLight = {};
+        }
+    }
     updateFrameEffects(clampedRawDt);
     g_Runtime.scene.clearFrameHits();
 

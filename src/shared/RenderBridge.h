@@ -77,6 +77,7 @@ enum class TankModelKind : std::uint8_t
 {
     SandTank = 0,
     HoverEnemy,
+    HoverEnemyHeavy,
 };
 
 enum class BoxModelKind : std::uint8_t
@@ -85,6 +86,20 @@ enum class BoxModelKind : std::uint8_t
     BarrelIntact,
     BarrelDamaged,
     ProjectileFallback,
+    // Meshy map props. The box matrix is the collision/visual footprint (unit cube -> world).
+    WallFort,   // tall wall, tiled along its long axis
+    WallCover,  // low/medium cover wall, tiled along its long axis
+    Barricade,
+    Ramp,       // drawn only when the ramp model loaded; footprint includes the back slope
+    RampPart,   // deck/support boxes: fallback shown only when the ramp model is missing
+    LaneMarker, // flat chevron decal, points -Z
+    DebrisWood,
+    DebrisConcrete,
+    DebrisMetal,
+    FloorTile, // arena floor slab; the renderer tiles the Meshy floor tile over its top face
+    // Temporary VFX meshes (assets/vfx). The render module may load the same files later.
+    ExplosionCore, // fireball; box matrix = its bounds, falls back to a colored cube
+    ShockRing,     // flat ring on the ground; drawn only when the mesh loaded
 };
 
 struct PreviewBoxItem
