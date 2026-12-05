@@ -42,6 +42,30 @@ glm::mat4 makeShellWorldMatrix(const glm::vec3& pos, const glm::vec3& velocity)
     return world;
 }
 
+constexpr float kMegaShellScale = 2.6f; // mega shell model size vs a normal shell
+
+// Motion-blur strength spline. x = acceleration 0..1 (hull acceleration, comic launch, dash charge,
+// Shift+Space shove). The low end stays faint so plain driving barely smears; the top end ramps hard.
+// Cubic Hermite through the points with Catmull-Rom tangents (one-sided at the ends).
+float motionBlurCurve(float x)
+{
+    static constexpr float kX[]{0.0f, 0.3f, 0.65f, 1.0f};
+    static constexpr float kY[]{0.12f, 0.30f, 0.95f, 1.70f};
+    x = std::clamp(x, 0.0f, 1.0f);
+    const int i = x < kX[1] ? 0 : (x < kX[2] ? 1 : 2);
+    const auto slope = [](int k) {
+        const int a = std::max(k - 1, 0);
+        const int b = std::min(k + 1, 3);
+        return (kY[b] - kY[a]) / (kX[b] - kX[a]);
+    };
+    const float h = kX[i + 1] - kX[i];
+    const float t = (x - kX[i]) / h;
+    const float t2 = t * t;
+    const float t3 = t2 * t;
+    return (2.0f * t3 - 3.0f * t2 + 1.0f) * kY[i] + (t3 - 2.0f * t2 + t) * slope(i) * h
+        + (-2.0f * t3 + 3.0f * t2) * kY[i + 1] + (t3 - t2) * slope(i + 1) * h;
+}
+
 // Maps a Meshy prop (bottom-center origin, size `dims` after its root node) onto the unit cube.
 glm::mat4 unitCubeFromProp(const glm::vec3& dims)
 {
@@ -689,7 +713,7 @@ void PreviewRenderer::recordPlayerMotion(const game::PreviewFrame& frame, float 
     // Dash (Shift) keeps the afterimage at full strength even while steering input eases off.
     // A comic knockback also smears the hull (its fast spins are the point of the blur).
     const float target = std::clamp(
-        std::max({frame.playerDriveInput, frame.boostRatio, frame.playerComicLaunch}), 0.0f, 1.0f);
+        std::max({frame.playerDriveInput, frame.boostRatio, frame.playerComicLaunch, frame.playerAccelBlur}), 0.0f, 1.0f);
     const float rate = target > controlBlend_ ? 12.0f : 6.0f;
     controlBlend_ += (target - controlBlend_) * (1.0f - std::exp(-rate * dt));
 
@@ -706,6 +730,8 @@ void PreviewRenderer::recordPlayerMotion(const game::PreviewFrame& frame, float 
             const float accelTarget = std::clamp((accel - 3.0f) / 22.0f, 0.0f, 1.0f);
             const float accelRate = accelTarget > accelBoost_ ? 7.0f : 1.6f;
             accelBoost_ += (accelTarget - accelBoost_) * (1.0f - std::exp(-accelRate * dt));
+            accelDrive_ = std::max({accelBoost_, std::clamp(frame.playerComicLaunch, 0.0f, 1.0f),
+                std::clamp(frame.playerAccelBlur, 0.0f, 1.0f)});
         }
         else
         {
@@ -769,7 +795,8 @@ void PreviewRenderer::drawJumpBlur(const game::PreviewFrame& frame, const glm::m
     const float speed = glm::distance(glm::vec3{oldest.bodyWorld[3]}, glm::vec3{now.bodyWorld[3]}) / shutter;
     const float spin = (2.0f - glm::dot(glm::vec3{oldest.bodyWorld[1]}, glm::vec3{now.bodyWorld[1]})
         - glm::dot(glm::vec3{oldest.bodyWorld[2]}, glm::vec3{now.bodyWorld[2]})) * 4.0f;
-    const float strength = jumpBlend_
+    // Acceleration (dash shove, blast launch) scales the jump smear through the same spline.
+    const float strength = jumpBlend_ * std::min(1.0f, motionBlurCurve(accelDrive_) * 0.75f + 0.25f)
         * std::clamp(jumpBlur_.minStrength + speed / std::max(jumpBlur_.fullSpeed, 0.1f) + spin, 0.0f, 1.0f);
     if (strength < 0.02f)
         return;
@@ -791,6 +818,44 @@ void PreviewRenderer::drawJumpBlur(const game::PreviewFrame& frame, const glm::m
     }
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
+}
+
+void PreviewRenderer::drawMegaShellBlur(const game::PreviewFrame& frame, const glm::mat4& view, const glm::mat4& projection)
+{
+    if (!projectileModel_ || !projectileModel_->ready() || frame.megaShells.empty())
+        return;
+    // The smear spans the shell's on-screen travel, so it shortens with the trickshot slow but never vanishes.
+    constexpr int kEchoes = 6;
+    constexpr float kShutterSec = 0.07f;
+    const float shutter = kShutterSec * std::max(frame.trickshot.timeScale, 0.35f);
+    bool blendOpen = false;
+    for (const auto& shell : frame.megaShells)
+    {
+        if (shell.blur < 0.01f)
+            continue;
+        if (!blendOpen)
+        {
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glDepthMask(GL_FALSE);
+            blendOpen = true;
+        }
+        // Oldest (farthest back, faintest, slightly swollen) first.
+        for (int k = kEchoes; k >= 1; --k)
+        {
+            const float u = static_cast<float>(k) / static_cast<float>(kEchoes);
+            const glm::vec3 position = shell.position - shell.velocity * (shutter * u);
+            const float alpha = 0.42f * shell.blur * (1.0f - 0.85f * u);
+            const glm::mat4 world = makeShellWorldMatrix(position, shell.velocity)
+                * glm::scale(glm::mat4{1.0f}, glm::vec3{kMegaShellScale * (1.0f + 0.25f * u)});
+            projectileModel_->drawStatic(world, glm::vec3{0.80f, 0.92f, 1.45f}, view, projection, alpha);
+        }
+    }
+    if (blendOpen)
+    {
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+    }
 }
 
 void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& view, const glm::mat4& projection)
@@ -989,6 +1054,15 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
         if (shellBatchOpen)
             projectileModel_->endBatch();
     }
+    if (projectileGlbReady && !frame.megaShells.empty())
+    {
+        projectileModel_->beginBatch(view, projection, 1.0f);
+        for (const auto& shell : frame.megaShells)
+            projectileModel_->drawStaticInBatch(
+                makeShellWorldMatrix(shell.position, shell.velocity) * glm::scale(glm::mat4{1.0f}, glm::vec3{kMegaShellScale}),
+                glm::vec3{0.75f, 0.88f, 1.25f});
+        projectileModel_->endBatch();
+    }
 
     // [render:shadow] opaque boxes use the shadow receiver shader (same uniforms as uniformColor)
     Shader& opaqueBoxShader = shadowBoxShader_ ? *shadowBoxShader_ : *shader_;
@@ -1065,7 +1139,7 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
         const glm::vec3 motionTint = glm::mix(glm::mix(driveTint, comicGlow, comic), glm::vec3{1.35f, 0.28f, 0.23f}, lock);
         // Oldest first so nearer copies draw over the faint tail. Dash adds three longer echoes.
         static constexpr float kAges[]{0.200f, 0.160f, 0.122f, 0.090f, 0.058f, 0.030f};
-        const std::size_t firstAge = dash > 0.15f ? 0 : 3;
+        const std::size_t firstAge = std::max(dash, accelDrive_) > 0.15f ? 0 : 3;
         bool echoBatchOpen = false;
         for (std::size_t ageIndex = firstAge; ageIndex < std::size(kAges); ++ageIndex)
         {
@@ -1079,9 +1153,9 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
             const float roll = 1.0f - glm::dot(glm::vec3{past->pose.bodyWorld[1]}, glm::vec3{now.bodyWorld[1]});
             const float strength = controlBlend_ * blurWeight
                 * std::clamp((shift - 0.13f) * 0.68f + (turn + roll) * 2.6f, 0.0f, 1.0f);
-            // Default echoes start faint (45%); acceleration or a comic launch raises them up to 150%.
-            const float intensity = glm::mix(0.45f, 1.5f, std::max(accelBoost_, comic));
-            const float baseAlpha = std::min(0.6f, glm::mix(0.22f - age * 1.55f, 0.42f - age * 1.6f, dash) * intensity);
+            // Plain driving stays faint (12%); dash or knockback acceleration ramps it up to 170% (spline).
+            const float intensity = motionBlurCurve(accelDrive_);
+            const float baseAlpha = std::min(0.65f, glm::mix(0.22f - age * 1.55f, 0.42f - age * 1.6f, dash) * intensity);
             if (strength > 0.03f && baseAlpha > 0.0f)
             {
                 if (!echoBatchOpen)
@@ -1117,6 +1191,7 @@ void PreviewRenderer::draw(const game::PreviewFrame& frame, const glm::mat4& vie
     }
 
     drawJumpBlur(frame, view, projection);
+    drawMegaShellBlur(frame, view, projection);
 
     // Pass 2: Only ray occluders blend, far to near, with depth testing and no depth writes.
     if (ghostPassActive && transparentShader_)

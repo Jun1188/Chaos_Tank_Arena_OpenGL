@@ -10,10 +10,11 @@ namespace game
 struct HudLoopState
 {
     float dashGauge{0.0f}; // 0..1, full = Shift+Space super jump ready
-    float megaGauge{0.0f}; // 0..1, full = next shot is a mega shell
+    float dashCharge{0.0f}; // 0..1 Shift charge-dash speed build-up
     bool hasGoal{false};
     float goalDistance{0.0f};
     bool goalReached{false};
+    bool paused{false}; // P key: shows the PAUSED banner
 };
 
 class GameHud

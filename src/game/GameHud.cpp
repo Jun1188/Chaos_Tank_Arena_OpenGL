@@ -297,19 +297,19 @@ void GameHud::draw(const shared::RenderFrameSnapshot& frame, const shared::Prese
             9.0f,
             zoomActive ? glm::vec4{1.0f, 0.56f, 0.16f, 0.96f} : glm::vec4{1.0f, 0.84f, 0.22f, 0.95f});
 
-        // Dash gauge (fills while boosting; full = Shift+Space super jump) and blue mega gauge (fills per hit).
+        // Dash gauge (fills while boosting; full = Shift+LMB missiles) and the Shift charge-dash speed.
         const float dashRatio = std::clamp(loop.dashGauge, 0.0f, 1.0f);
         const bool dashReady = dashRatio >= 1.0f;
         pushText(panelX + 12.0f, panelY + 100.0f, 1.8f, dashReady ? "MISSILE" : "DASH", glm::vec4{1.0f, 0.62f, 0.30f, 0.94f});
         pushRect(panelX + 92.0f, panelY + 102.0f, panelW - 104.0f, 9.0f, glm::vec4{0.14f, 0.18f, 0.24f, 0.90f});
         pushRect(panelX + 92.0f, panelY + 102.0f, (panelW - 104.0f) * dashRatio, 9.0f,
             dashReady ? glm::vec4{1.0f, 0.45f, 0.12f, 1.0f} : glm::vec4{0.92f, 0.52f, 0.22f, 0.92f});
-        const float megaRatio = std::clamp(loop.megaGauge, 0.0f, 1.0f);
-        const bool megaReady = megaRatio >= 1.0f;
-        pushText(panelX + 12.0f, panelY + 126.0f, 1.8f, megaReady ? "MEGA!" : "MEGA", glm::vec4{0.52f, 0.70f, 1.0f, 0.94f});
+        const float speedRatio = std::clamp(loop.dashCharge, 0.0f, 1.0f);
+        const bool speedMax = speedRatio >= 1.0f;
+        pushText(panelX + 12.0f, panelY + 126.0f, 1.8f, speedMax ? "MAX!" : "SPEED", glm::vec4{0.52f, 0.92f, 1.0f, 0.94f});
         pushRect(panelX + 92.0f, panelY + 128.0f, panelW - 104.0f, 9.0f, glm::vec4{0.14f, 0.18f, 0.24f, 0.90f});
-        pushRect(panelX + 92.0f, panelY + 128.0f, (panelW - 104.0f) * megaRatio, 9.0f,
-            megaReady ? glm::vec4{0.36f, 0.62f, 1.0f, 1.0f} : glm::vec4{0.22f, 0.44f, 0.96f, 0.92f});
+        pushRect(panelX + 92.0f, panelY + 128.0f, (panelW - 104.0f) * speedRatio, 9.0f,
+            speedMax ? glm::vec4{0.85f, 1.0f, 1.0f, 1.0f} : glm::vec4{0.30f, 0.86f, 1.0f, 0.92f});
 
         // 2. Top-right enemy & time-scale status card.
         const float rightW = 224.0f;
@@ -517,7 +517,7 @@ void GameHud::draw(const shared::RenderFrameSnapshot& frame, const shared::Prese
             centerText("WASD MOVE  /  MOUSE AIM", 97.0f, 1.9f, caption);
             centerText("LMB FIRE  /  HOLD RMB TO ZOOM", 118.0f, 1.9f, caption);
             centerText("SPACE JUMP  /  SHIFT+SPACE BLAST DASH", 139.0f, 1.9f, caption);
-            centerText("HOLD SHIFT CHARGE  /  SHIFT+LMB MISSILES", 160.0f, 1.9f, caption);
+            centerText("HOLD SHIFT CHARGE  /  SHIFT+LMB MISSILES  /  RMB AIM+LMB MEGA SHELL", 160.0f, 1.9f, caption);
             centerText("ENTER START  /  ESC QUIT", 192.0f, 2.5f, accent);
         }
         else
@@ -527,6 +527,26 @@ void GameHud::draw(const shared::RenderFrameSnapshot& frame, const shared::Prese
                 72.0f, 2.2f, caption);
             centerText("ENTER RETRY  /  ESC QUIT", 104.0f, 2.4f, caption);
         }
+    }
+
+    if (loop.paused && frame.matchOutcome == shared::MatchOutcome::Playing)
+    {
+        const float scale = std::min({1.0f, winW / 540.0f, winH / 260.0f});
+        const float bannerW = 360.0f * scale;
+        const float bannerH = 110.0f * scale;
+        const float bannerX = (winW - bannerW) * 0.5f;
+        const float bannerY = (winH - bannerH) * 0.5f;
+        const glm::vec4 accent{1.0f, 0.84f, 0.30f, 1.0f};
+        const auto centerText = [&](std::string_view text, float offsetY, float size, const glm::vec4& color) {
+            const float pixelSize = size * scale;
+            const float width = (static_cast<float>(text.size()) * 6.0f - 1.0f) * pixelSize;
+            pushText((winW - width) * 0.5f, bannerY + offsetY * scale, pixelSize, text, color);
+        };
+        pushRect(0.0f, 0.0f, winW, winH, glm::vec4{0.02f, 0.03f, 0.07f, 0.40f});
+        pushRect(bannerX, bannerY, bannerW, bannerH, glm::vec4{0.04f, 0.06f, 0.10f, 0.95f});
+        pushOutlineRect(bannerX, bannerY, bannerW, bannerH, 2.0f * scale, accent);
+        centerText("PAUSED", 22.0f, 4.4f, accent);
+        centerText("P RESUME  /  ESC QUIT", 70.0f, 2.0f, glm::vec4{0.92f, 0.95f, 1.0f, 0.95f});
     }
 
     if (vertices_.empty())

@@ -88,6 +88,22 @@ struct PreviewFrame : shared::RenderFrameSnapshot
         std::uint32_t id{0};
     };
     std::vector<DeathSmogView> deathSmogs{};
+    // Mega shells are drawn larger than shells, with trailing motion-blur copies (blur 0..1).
+    struct MegaShellView
+    {
+        glm::vec3 position{0.0f};
+        glm::vec3 velocity{0.0f};
+        float blur{0.0f};
+    };
+    std::vector<MegaShellView> megaShells{};
+    // 0..1 acceleration the player feels (dash charge, Shift+Space shove): drives the motion blur
+    // spline, the lens widening and the camera rumble.
+    float playerAccelBlur{0.0f};
+    // Enemy/world time multiplier from the dash slow (1 = normal); ambient dust falls at this rate.
+    float worldTimeScale{1.0f};
+    // Engine sound: planar speed / top dash speed, and throttle (drive input or Shift).
+    float playerSpeedRatio{0.0f};
+    float playerThrottle{0.0f};
     // 0..1 strength of the player's own grounded drive input this tick (0 while locked, airborne or idle).
     // Gates the player afterimage so knockback, flips and blasts do not smear the hull.
     float playerDriveInput{0.0f};
@@ -212,7 +228,8 @@ private:
         EntityId* outHoveredEnemyId = nullptr) const;
     glm::vec3 traceAimRay(
         const glm::vec3& origin, const glm::vec3& direction, EntityId* outHoveredEnemyId = nullptr) const;
-    void firePlayerCannon(bool ignoreCooldown);
+    // megaShot: the RMB trickshot round. guideTarget: an airborne trickshot bends toward this enemy.
+    void firePlayerCannon(bool ignoreCooldown, bool megaShot = false, EntityId guideTarget = kInvalidEntityId);
     SegmentHit traceWallAcrossBreech(const TankPose& pose) const;
     void queueShot(const TankEntity& tank, Projectile& projectile, float effectScale);
     void stepProjectiles(float dt);
@@ -264,7 +281,7 @@ private:
     }
     ZoomPick autoLockPick(const ZoomPick& raw, const PresentedView& view) const;
     float dashGauge_{0.0f};
-    float megaGauge_{0.0f};
+    float prevDashCharge_{0.0f}; // last tick's dash charge: the rising edge plays the rev sound
     float worldSlow_{1.0f}; // enemy time multiplier while the player dashes
     std::uint32_t projectileSerial_{0};
     glm::vec3 goalPos_{0.0f};

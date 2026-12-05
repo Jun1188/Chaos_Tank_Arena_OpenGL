@@ -86,8 +86,10 @@ struct Projectile
     int damage{25};
     bool pendingRemoval{false};
     ProjectileKind kind{ProjectileKind::Shell};
-    EntityId homingTarget{kInvalidEntityId}; // Missile only.
+    EntityId homingTarget{kInvalidEntityId}; // Missile, or an airborne trickshot shell.
+    float homingRate{0.0f};                  // rad/s steering toward homingTarget (non-missile shells)
     float blastRadius{0.0f};                 // Missile / MegaShell only.
+    bool trickshot{false};                   // fired from the RMB trickshot zoom (mega shell, motion blur)
     std::uint32_t serial{0};                 // unique per shot: render tracks each smoke trail by it
 };
 
@@ -124,6 +126,8 @@ public:
     void triggerExplosiveDash(const glm::vec3& dirXZ);
     // Holding Shift while driving builds dash charge (0..1) that keeps raising the top speed.
     float dashCharge() const { return dashCharge_; }
+    // 0..1 how much of the Shift+Space blast shove is still pushing the hull.
+    float dashSlideRatio() const;
     // Ends the charge. stunSeconds > 0 also stops the hull and ignores drive input for that long
     // (hitting a wall); 0 only clears the charge (a ram already launched the hull).
     void haltDash(float stunSeconds);

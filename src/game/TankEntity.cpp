@@ -400,50 +400,15 @@ void TankEntity::applyFireRecoil(const glm::vec3& fireForward)
     if (!alive())
         return;
 
+    // Firing only slides the barrel back; the hull is no longer kicked or hopped by its own shot.
+    (void)fireForward;
     barrelReturnTime_ = 0.0f;
     curr_.barrelRecoil = kBarrelTravel;
-    if (!spec_.comicManeuvers)
-        return;
+}
 
-    landingStartHeight_ = landingAlignment_ = 0.0f;
-    glm::vec3 recoilDir = -fireForward;
-    const float len = glm::length(recoilDir);
-    recoilDir = (len > 1e-4f) ? (recoilDir / len) : glm::vec3{0.0f, 0.0f, 1.0f};
-
-    std::uniform_real_distribution<float> kickJitterDist(0.92f, 1.24f);
-    std::uniform_real_distribution<float> wobbleDist(-3.2f, 3.2f);
-    const float mult = kickJitterDist(rng_);
-
-    const glm::vec3 recoilHoriz{recoilDir.x, 0.0f, recoilDir.z};
-    const float horizLen = glm::length(recoilHoriz);
-    const glm::vec3 recoilXZ = (horizLen > 1e-4f) ? (recoilHoriz / horizLen) : glm::vec3{0.0f, 0.0f, 1.0f};
-
-    const glm::vec3 worldTorqueAxis = glm::cross(glm::vec3{0.0f, 1.0f, 0.0f}, recoilXZ);
-    glm::vec3 localTorqueAxis = glm::inverse(curr_.bodyRot) * worldTorqueAxis;
-    localTorqueAxis.z *= 1.60f; // Emphasize lateral-fire roll kick vs forward-fire nose-up pitch.
-
-    if (curr_.airborne)
-    {
-        // Airborne recoil diminishes exponentially on repeated mid-air shots so the tank cannot fly forever.
-        const float decay = std::pow(0.55f, static_cast<float>(airRecoilCount_));
-        ++airRecoilCount_;
-
-        const float upAllowance = (curr_.bodyPos.y < 6.5f) ? (3.6f * decay * mult) : 0.0f;
-        curr_.velocity += recoilXZ * (18.0f * decay * mult) + glm::vec3{0.0f, upAllowance, 0.0f};
-        curr_.velocity.y = std::min(curr_.velocity.y, kMaxAirRiseSpeed);
-        curr_.angularVel += localTorqueAxis * (14.0f * decay * mult) +
-                            glm::vec3{wobbleDist(rng_), wobbleDist(rng_), wobbleDist(rng_)} * decay;
-        recoilSettleActive_ = false;
-        hullAlignActive_ = false;
-    }
-    else
-    {
-        // Grounded recoil: a comic back-flip hop away from the muzzle, then a clean landing.
-        curr_.bodyPos.y += 0.03f;
-        applyComicLaunch(ComicImpact::Fire, recoilXZ, mult);
-        airRecoilCount_ = 1;
-        groundRollActive_ = false;
-    }
+float TankEntity::dashSlideRatio() const
+{
+    return std::clamp(glm::length(recoilSlideVelXZ_) / kExplosiveDashSpeed, 0.0f, 1.0f);
 }
 
 void TankEntity::applyHitImpulse(const glm::vec3& hitPoint, const glm::vec3& impulseDir)
