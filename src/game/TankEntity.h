@@ -86,8 +86,10 @@ struct Projectile
     int damage{25};
     bool pendingRemoval{false};
     ProjectileKind kind{ProjectileKind::Shell};
-    EntityId homingTarget{kInvalidEntityId}; // Missile only.
+    EntityId homingTarget{kInvalidEntityId}; // Missile, or an airborne trickshot shell.
+    float homingRate{0.0f};                  // rad/s steering toward homingTarget (non-missile shells)
     float blastRadius{0.0f};                 // Missile / MegaShell only.
+    bool trickshot{false};                   // fired from the RMB trickshot zoom (mega shell, motion blur)
     std::uint32_t serial{0};                 // unique per shot: render tracks each smoke trail by it
 };
 
@@ -96,7 +98,7 @@ enum class ComicImpact : std::uint8_t
     Hit = 0, // shell impact: fast backward tumbles along the shell path
     Fire,    // own cannon recoil: a quick back-flip hop
     Blast,     // explosion: tall launch with twisting spins
-    SuperJump, // dash-gauge super jump: forward flips, air control kept
+    BlastDash, // Shift+Space: forward hop with flips and a twist, air control kept
 };
 
 class TankEntity
@@ -119,11 +121,13 @@ public:
     // Editor move: place the hull on new ground, keep HP, facing and turret; clear motion and air state.
     void teleport(const glm::vec3& groundPos);
     void triggerExplosionJump(const glm::vec3& horizontalDirXZ, bool enhanced = false);
-    // Shift+Space: a blast behind the hull shoves it forward along the ground and fills the dash charge,
-    // so holding Shift keeps the top speed.
+    // Shift+Space: a blast behind the hull throws it forward in a spinning hop and fills the dash charge,
+    // so holding Shift after landing keeps the top speed.
     void triggerExplosiveDash(const glm::vec3& dirXZ);
     // Holding Shift while driving builds dash charge (0..1) that keeps raising the top speed.
     float dashCharge() const { return dashCharge_; }
+    // 0..1 how much of the Shift+Space blast shove is still pushing the hull.
+    float dashSlideRatio() const;
     // Ends the charge. stunSeconds > 0 also stops the hull and ignores drive input for that long
     // (hitting a wall); 0 only clears the charge (a ram already launched the hull).
     void haltDash(float stunSeconds);

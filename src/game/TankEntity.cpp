@@ -374,12 +374,11 @@ void TankEntity::triggerExplosiveDash(const glm::vec3& dirXZ)
     glm::vec3 dir{dirXZ.x, 0.0f, dirXZ.z};
     const float len = glm::length(dir);
     dir = len > 1e-4f ? dir / len : glm::vec3{-std::sin(curr_.bodyYaw), 0.0f, -std::cos(curr_.bodyYaw)};
-    // The slide term decays over ~0.3 s on top of the boosted drive speed.
-    recoilSlideVelXZ_ = dir * kExplosiveDashSpeed;
+    applyComicLaunch(ComicImpact::BlastDash, dir, 1.0f);
+    // The launch clears the charge; refill it so holding Shift lands straight into top speed.
     dashCharge_ = 1.0f;
     dashHalt_ = 0.0f;
     boostBlend_ = 1.0f;
-    curr_.bodyYaw = std::atan2(-dir.x, -dir.z);
 }
 
 void TankEntity::haltDash(float stunSeconds)
@@ -400,50 +399,15 @@ void TankEntity::applyFireRecoil(const glm::vec3& fireForward)
     if (!alive())
         return;
 
+    // Firing only slides the barrel back; the hull is no longer kicked or hopped by its own shot.
+    (void)fireForward;
     barrelReturnTime_ = 0.0f;
     curr_.barrelRecoil = kBarrelTravel;
-    if (!spec_.comicManeuvers)
-        return;
+}
 
-    landingStartHeight_ = landingAlignment_ = 0.0f;
-    glm::vec3 recoilDir = -fireForward;
-    const float len = glm::length(recoilDir);
-    recoilDir = (len > 1e-4f) ? (recoilDir / len) : glm::vec3{0.0f, 0.0f, 1.0f};
-
-    std::uniform_real_distribution<float> kickJitterDist(0.92f, 1.24f);
-    std::uniform_real_distribution<float> wobbleDist(-3.2f, 3.2f);
-    const float mult = kickJitterDist(rng_);
-
-    const glm::vec3 recoilHoriz{recoilDir.x, 0.0f, recoilDir.z};
-    const float horizLen = glm::length(recoilHoriz);
-    const glm::vec3 recoilXZ = (horizLen > 1e-4f) ? (recoilHoriz / horizLen) : glm::vec3{0.0f, 0.0f, 1.0f};
-
-    const glm::vec3 worldTorqueAxis = glm::cross(glm::vec3{0.0f, 1.0f, 0.0f}, recoilXZ);
-    glm::vec3 localTorqueAxis = glm::inverse(curr_.bodyRot) * worldTorqueAxis;
-    localTorqueAxis.z *= 1.60f; // Emphasize lateral-fire roll kick vs forward-fire nose-up pitch.
-
-    if (curr_.airborne)
-    {
-        // Airborne recoil diminishes exponentially on repeated mid-air shots so the tank cannot fly forever.
-        const float decay = std::pow(0.55f, static_cast<float>(airRecoilCount_));
-        ++airRecoilCount_;
-
-        const float upAllowance = (curr_.bodyPos.y < 6.5f) ? (3.6f * decay * mult) : 0.0f;
-        curr_.velocity += recoilXZ * (18.0f * decay * mult) + glm::vec3{0.0f, upAllowance, 0.0f};
-        curr_.velocity.y = std::min(curr_.velocity.y, kMaxAirRiseSpeed);
-        curr_.angularVel += localTorqueAxis * (14.0f * decay * mult) +
-                            glm::vec3{wobbleDist(rng_), wobbleDist(rng_), wobbleDist(rng_)} * decay;
-        recoilSettleActive_ = false;
-        hullAlignActive_ = false;
-    }
-    else
-    {
-        // Grounded recoil: a comic back-flip hop away from the muzzle, then a clean landing.
-        curr_.bodyPos.y += 0.03f;
-        applyComicLaunch(ComicImpact::Fire, recoilXZ, mult);
-        airRecoilCount_ = 1;
-        groundRollActive_ = false;
-    }
+float TankEntity::dashSlideRatio() const
+{
+    return std::clamp(glm::length(recoilSlideVelXZ_) / kExplosiveDashSpeed, 0.0f, 1.0f);
 }
 
 void TankEntity::applyHitImpulse(const glm::vec3& hitPoint, const glm::vec3& impulseDir)
@@ -517,13 +481,17 @@ void TankEntity::applyComicLaunch(ComicImpact impact, const glm::vec3& awayDir, 
         turns = 2.0f;
         lockSeconds = 0.45f;
         break;
-    case ComicImpact::SuperJump:
-        horizontalSpeed = 16.0f * power;
-        upSpeed = 17.5f;
-        turns = 3.0f;
-        lockSeconds = 0.0f; // the player keeps air control during a super jump
-        axisWorld = glm::normalize(axisWorld + glm::vec3{0.0f, 0.25f, 0.0f});
+    case ComicImpact::BlastDash:
+    {
+        // Flat, fast forward hop: forward flips with a little corkscrew, the player keeps air control.
+        horizontalSpeed = kExplosiveDashSpeed * power;
+        upSpeed = 10.5f;
+        turns = 2.0f;
+        lockSeconds = 0.0f;
+        std::uniform_real_distribution<float> twist(-0.45f, 0.45f);
+        axisWorld = glm::normalize(axisWorld + glm::vec3{0.0f, twist(rng_), 0.0f});
         break;
+    }
     case ComicImpact::Blast:
     {
         horizontalSpeed = 15.0f * power;

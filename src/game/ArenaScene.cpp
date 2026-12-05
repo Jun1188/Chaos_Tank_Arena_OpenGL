@@ -19,7 +19,10 @@ namespace game
 namespace
 {
 constexpr float kDashGaugeFillPerSec = 0.38f;  // seconds of boosting to charge a super jump: ~2.6
-constexpr float kMegaGaugePerHit = 0.2f;       // five player shell hits charge a mega shell
+constexpr float kTrickshotAimBlend = 0.6f;      // airborne trickshot: share of the shot turned toward the lock
+constexpr float kTrickshotHomingRate = 3.2f;   // rad/s steering after that
+constexpr float kMegaShellDamage = 70.0f;
+constexpr float kMegaShellRadius = 11.0f;
 constexpr float kEnemyDashSlow = 0.7f;         // enemy time scale = 1 - this * dash amount (min 0.3)
 constexpr float kGoalCaptureRadius = 3.5f;
 constexpr float kMissileLockRange = 80.0f;
@@ -381,7 +384,7 @@ void ArenaScene::reset(shared::MatchOutcome initialOutcome)
     ++stateRevision_;
     matchOutcome_ = initialOutcome;
     dashGauge_ = 0.0f;
-    megaGauge_ = 0.0f;
+    prevDashCharge_ = 0.0f;
     worldSlow_ = 1.0f;
     goalReached_ = false;
     {
@@ -598,23 +601,43 @@ void ArenaScene::queueShot(const TankEntity& tank, Projectile& projectile, float
     projectiles_.push_back(projectile);
 }
 
-void ArenaScene::firePlayerCannon(bool ignoreCooldown)
+void ArenaScene::firePlayerCannon(bool ignoreCooldown, bool megaShot, EntityId guideTarget)
 {
     Projectile spawned{};
     if (player_.tryFire(spawned, ignoreCooldown))
     {
-        const bool mega = megaGauge_ >= 1.0f;
-        if (mega)
+        if (megaShot)
         {
             spawned.kind = ProjectileKind::MegaShell;
-            spawned.damage = 70;
-            spawned.blastRadius = 11.0f;
-            megaGauge_ = 0.0f;
+            spawned.damage = static_cast<int>(kMegaShellDamage);
+            spawned.blastRadius = kMegaShellRadius;
+            spawned.trickshot = true;
         }
-        queueShot(player_, spawned, mega ? 1.9f : 1.0f);
-        cue(SoundId::CannonFire, spawned.pos, mega ? 1.2f : 0.9f, mega ? 0.8f : 1.0f);
-        if (mega)
-            cue(SoundId::MegaCharge, spawned.pos, 1.0f);
+        // Airborne trickshot: turn part of the shot toward the locked enemy, then keep steering gently,
+        // so a shot fired while the hull flies and spins still lands near the target.
+        if (const EnemyEntity* target = findAliveEnemy(guideTarget))
+        {
+            const float speed = glm::length(spawned.velocity);
+            const glm::vec3 toTarget = target->tank.contactHull().center - spawned.pos;
+            if (speed > 1e-3f && glm::length(toTarget) > 0.5f)
+            {
+                const glm::vec3 blended = glm::mix(spawned.velocity / speed, glm::normalize(toTarget), kTrickshotAimBlend);
+                if (glm::length(blended) > 1e-3f)
+                    spawned.velocity = glm::normalize(blended) * speed;
+            }
+            spawned.homingTarget = guideTarget;
+            spawned.homingRate = kTrickshotHomingRate;
+        }
+        queueShot(player_, spawned, megaShot ? 2.4f : 1.0f);
+        if (megaShot)
+        {
+            cue(SoundId::MegaFire, spawned.pos, 1.3f);
+            cue(SoundId::MegaCharge, spawned.pos, 0.6f, 0.8f);
+        }
+        else
+        {
+            cue(SoundId::CannonFire, spawned.pos, 0.9f);
+        }
         player_.applyFireRecoil(spawned.velocity);
         explosionBursts_.push_back({spawned.pos, 0.0f, 0.18f});
         GAME_COMBAT_LOG(
@@ -879,6 +902,9 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
     if (canDrive && cmd.boostActive && !player_.isAirborne())
         dashGauge_ = std::min(1.0f, dashGauge_ + kDashGaugeFillPerSec * dt);
     checkDashImpacts();
+    if (player_.dashCharge() > 0.0f && prevDashCharge_ <= 0.0f)
+        cue(SoundId::AccelRev, player_.position(), 0.9f);
+    prevDashCharge_ = player_.dashCharge();
 
     if (wasAirborne && !player_.isAirborne() && descentSpeed > 7.5f)
     {
@@ -1006,9 +1032,11 @@ bool ArenaScene::fixedUpdate(float dt, const TickCommand& cmd, const PresentedVi
     if (playerCanAct && cmd.fireRequested && !missileShot)
     {
         const bool wasRmbZoom = trickshot_.isRightMouseZoom();
+        // RMB trickshot fires the mega shell; fired while airborne it also bends toward the lock.
+        const EntityId guideTarget = (wasRmbZoom && player_.isAirborne()) ? trickshot_.selectedTargetId() : kInvalidEntityId;
         if (wasRmbZoom)
             trickshot_.endZoom("LMB Fired", player_.isAirborne());
-        firePlayerCannon(wasRmbZoom);
+        firePlayerCannon(wasRmbZoom, wasRmbZoom, guideTarget);
     }
 
     // LMB release after >=1.2s LMB hold-zoom -> release zoom+slow and fire!
@@ -1263,13 +1291,18 @@ void ArenaScene::applyExplosion(const ExplosionSpec& spec)
         if (spec.fxScale >= 2.5f)
         {
             // Mega shell: render's big drum preset as the core plus a ring of secondary blasts.
-            effects_.push_back({shared::FXKind::DrumExplosion, spec.center, up, spec.fxScale * 0.75f, spec.ownerId});
-            constexpr int kRing = 6;
+            // Mega shell: render's big drum preset as the core, a ring of secondary blasts and a wide
+            // ground dust ring, so it reads as a different weapon from a shell or a missile.
+            effects_.push_back({shared::FXKind::DrumExplosion, spec.center, up, spec.fxScale * 0.85f, spec.ownerId});
+            effects_.push_back({shared::FXKind::Explosion, spec.center + up * 1.2f, up, spec.fxScale * 0.7f, spec.ownerId});
+            constexpr int kRing = 8;
             for (int i = 0; i < kRing; ++i)
             {
                 const float a = glm::two_pi<float>() * static_cast<float>(i) / kRing;
                 const glm::vec3 offset{std::cos(a) * spec.radius * 0.45f, 0.4f, std::sin(a) * spec.radius * 0.45f};
                 effects_.push_back({shared::FXKind::Explosion, spec.center + offset, glm::normalize(offset), spec.fxScale * 0.45f, spec.ownerId});
+                const glm::vec3 rim{std::cos(a + 0.39f) * spec.radius * 0.85f, 0.1f, std::sin(a + 0.39f) * spec.radius * 0.85f};
+                effects_.push_back({shared::FXKind::Landing, spec.center + rim, up, 2.2f, spec.ownerId});
             }
         }
         else
@@ -1278,7 +1311,10 @@ void ArenaScene::applyExplosion(const ExplosionSpec& spec)
         }
         explosionBursts_.push_back({spec.center, 0.0f, 0.3f + 0.12f * spec.fxScale});
         if (spec.fxScale >= 2.5f)
-            cue(SoundId::ExplosionBig, spec.center, 1.4f, 0.85f);
+        {
+            cue(SoundId::ExplosionBig, spec.center, 1.7f, 0.72f);
+            cue(SoundId::Explosion, spec.center, 1.0f, 0.55f);
+        }
         else
             cue(SoundId::Explosion, spec.center, 0.9f);
     }
@@ -1320,6 +1356,7 @@ void ArenaScene::launchExplosiveDash(const glm::vec3& aimForwardXZ)
     // Blast behind the hull, dust under it.
     effects_.push_back({shared::FXKind::Explosion, origin - aimForwardXZ * 1.4f + up * 0.4f, -aimForwardXZ, 1.3f, player_.id()});
     effects_.push_back({shared::FXKind::Landing, origin, up, 1.2f, player_.id()});
+    effects_.push_back({shared::FXKind::Takeoff, origin, glm::normalize(aimForwardXZ + up * 0.4f), 1.4f, player_.id()});
     explosionBursts_.push_back({origin - aimForwardXZ * 1.4f, 0.0f, 0.4f});
     cue(SoundId::Explosion, origin, 0.75f, 1.2f);
     cue(SoundId::DashWhoosh, origin, 1.0f);
@@ -1719,6 +1756,29 @@ void ArenaScene::stepProjectiles(float dt)
                 }
             }
         }
+        else if (proj.homingRate > 0.0f)
+        {
+            // Guided trickshot shell: steer while the target is still ahead, speed unchanged.
+            if (const EnemyEntity* target = findAliveEnemy(proj.homingTarget))
+            {
+                glm::vec3 want = target->tank.contactHull().center - proj.pos;
+                const float wantLen = glm::length(want);
+                const float speed = glm::length(proj.velocity);
+                if (wantLen > 0.3f && speed > 1e-3f)
+                {
+                    want /= wantLen;
+                    const glm::vec3 current = proj.velocity / speed;
+                    const float cosAngle = glm::dot(current, want);
+                    if (cosAngle > 0.0f)
+                    {
+                        const float angle = std::acos(std::clamp(cosAngle, -1.0f, 1.0f));
+                        const float maxTurn = proj.homingRate * projDt;
+                        const float t = angle > maxTurn ? maxTurn / angle : 1.0f;
+                        proj.velocity = glm::normalize(glm::mix(current, want, t)) * speed;
+                    }
+                }
+            }
+        }
         const float stepDt = std::min(projDt, proj.remainingLife);
         const glm::vec3 nextPos = proj.pos + proj.velocity * stepDt;
 
@@ -1770,8 +1830,6 @@ void ArenaScene::stepProjectiles(float dt)
                 hitEnemy->tank.applyHitImpulse(contact.point, proj.velocity);
                 explosionBursts_.push_back({contact.point, 0.0f, 0.32f});
                 ++totalTargetHits_;
-                if (proj.ownerId == player_.id() && proj.kind == ProjectileKind::Shell)
-                    megaGauge_ = std::min(1.0f, megaGauge_ + kMegaGaugePerHit);
                 frameHits_.push_back({
                     hitEnemy->id,
                     contact.part,
@@ -1870,6 +1928,13 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
     frame.hasImpact = aim.hit;
     frame.playerDriveInput = playerDriveInput_;
     frame.motionBlurWeight = motionBlurWeight_;
+    frame.playerAccelBlur = player_.alive() ? std::max(player_.dashCharge(), player_.dashSlideRatio()) : 0.0f;
+    frame.worldTimeScale = worldSlow_;
+    {
+        const glm::vec3 v = player_.velocity();
+        frame.playerSpeedRatio = player_.alive() ? std::clamp(glm::length(glm::vec2{v.x, v.z}) / 51.0f, 0.0f, 1.0f) : 0.0f;
+        frame.playerThrottle = player_.alive() ? std::max(playerDriveInput_, player_.boostBlend()) : 0.0f;
+    }
     frame.playerComicLaunch = (player_.alive() && player_.isComicLaunched())
         ? (player_.comicSpinProgress() > 0.0f ? 1.0f : 0.55f)
         : 0.0f;
@@ -1950,7 +2015,7 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
     frame.boostRatio = player_.boostBlend();
     frame.chargeProgress = trickshot_.chargeProgress();
     frame.loop.dashGauge = dashGauge_;
-    frame.loop.megaGauge = megaGauge_;
+    frame.loop.dashCharge = player_.dashCharge();
     frame.loop.hasGoal = hasGoal_;
     frame.loop.goalReached = goalReached_;
     frame.loop.goalDistance = hasGoal_
@@ -2163,9 +2228,12 @@ PreviewFrame ArenaScene::buildFrame(float alpha)
     for (const Projectile& proj : projectiles_)
     {
         const glm::vec3 renderPos = glm::mix(proj.prevPos, proj.pos, t);
-        frame.shells.push_back({renderPos, proj.velocity});
+        if (proj.kind == ProjectileKind::MegaShell)
+            frame.megaShells.push_back({renderPos, proj.velocity, proj.trickshot ? 1.0f : 0.0f});
+        else
+            frame.shells.push_back({renderPos, proj.velocity});
         frame.shellTrails.push_back({renderPos, proj.velocity, proj.kind, proj.ownerId == player_.id(), proj.serial});
-        const float projSize = proj.kind == ProjectileKind::MegaShell ? 0.60f
+        const float projSize = proj.kind == ProjectileKind::MegaShell ? 0.95f
             : (proj.kind == ProjectileKind::Missile ? 0.24f : 0.30f);
         const glm::vec3 projColor = proj.kind == ProjectileKind::MegaShell ? glm::vec3{0.30f, 0.55f, 1.0f}
             : (proj.kind == ProjectileKind::Missile ? glm::vec3{1.0f, 0.62f, 0.20f} : glm::vec3{0.96f, 0.14f, 0.12f});

@@ -169,16 +169,47 @@ for ($i = 0; $i -lt $longCorridors.Count; ++$i) {
     }
 }
 
-# Keep props outside the patrol loops and away from the door approaches.
-# Keep the full ramp footprint at least 8 m from each inner wall face.
-$ramps = @(foreach ($i in @(2, 5, 8)) {
+# Trickshot ramps: one per room, met right after entering. Ramps rise toward -Z (north), so each sits in
+# the south half on the entry side with its low end facing the south wall, clear of the enemy patrol
+# loop (|dx| <= 10, |dz| <= 8) and of the entry lane (|dz| <= 6 from a side door).
+$rampWidth = 7
+$rampSides = @{}
+$ramps = @(for ($i = 0; $i -lt $rooms.Count; ++$i) {
     $room = $rooms[$i]
-    [ordered]@{ x = $room.X + 16; z = $room.Z - 9; width = 6; length = 12; height = 2.5 }
+    $southFace = $room.Z + $room.HalfDepth - $halfWall
+    if ($i -gt 0 -and $rooms[$i - 1].Z -ne $room.Z) {
+        # Entered through the south door heading north: a long ramp beside the lane, low end 3 m
+        # inside the door, 2.5 m east of the patrol loop.
+        $side = 1
+        $x = $room.X + 12.5 + $rampWidth / 2
+        $length = 14
+        $height = 3.6
+        $highEnd = $southFace - 3 - $length
+    }
+    else {
+        # Entered from the west or east (the start room uses its exit side): near that wall, its high end
+        # 1 m south of the entry lane so it never blocks the door; the run-up from the south wall is
+        # HalfDepth - 20.25 m (4.75 to 7.75 m).
+        $side = if ($i -eq 0) { 1 } elseif ($rooms[$i - 1].X -lt $room.X) { -1 } else { 1 }
+        $x = $room.X + $side * ($room.HalfWidth - $halfWall - 4 - $rampWidth / 2)
+        $length = 12
+        $height = 3.4
+        $highEnd = $room.Z + $halfDoor + 1
+    }
+    $rampSides[$i] = $side
+    [ordered]@{ x = $x; z = $highEnd + $length / 2; width = $rampWidth; length = $length; height = $height }
 })
+# Keep props outside the patrol loops and away from the door approaches. The barrel on a room's ramp
+# side moves to the mirrored spot in the north half (same seeded draws, so the other barrel keeps its place).
 $barrels = @(for ($i = 1; $i -lt $rooms.Count; ++$i) {
     $room = $rooms[$i]
-    [ordered]@{ x = $room.X - $random.Next(19, 23); z = $room.Z + $random.Next(12, 17) }
-    [ordered]@{ x = $room.X + $random.Next(18, 22); z = $room.Z + $random.Next(13, 18) }
+    $westX = $random.Next(19, 23); $westZ = $random.Next(12, 17)
+    $west = [ordered]@{ x = $room.X - $westX; z = $room.Z + $westZ }
+    $eastX = $random.Next(18, 22); $eastZ = $random.Next(13, 18)
+    $east = [ordered]@{ x = $room.X + $eastX; z = $room.Z + $eastZ }
+    if ($rampSides[$i] -lt 0) { $west.z = $room.Z - $westZ } else { $east.z = $room.Z - $eastZ }
+    $west
+    $east
 })
 
 $map = [ordered]@{

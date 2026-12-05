@@ -28,7 +28,7 @@ struct JumpBlurSettings
     bool enabled{true};
     int samples{7};                 // Faint copies per frame (more = smoother smear, more draw calls).
     float shutterSec{0.085f};       // How far back in time the smear reaches (real seconds).
-    float sampleAlpha{0.30f};       // Opacity of the newest copy; older copies fade linearly.
+    float sampleAlpha{0.20f};       // Opacity of the newest copy; older copies fade linearly.
     float fullSpeed{7.0f};          // Hull speed (m/s, real time) where the blur reaches full strength.
     float minStrength{0.25f};       // Blur strength floor while jumping (apex still smears a little).
     float fadeInRate{18.0f};        // 1/s, how fast the blur appears after takeoff.
@@ -127,6 +127,8 @@ private:
     float controlBlend_{}; // eased player drive input that scales the afterimage
     // Afterimage intensity from hull acceleration: rises fast while speed changes, fades slowly.
     float accelBoost_{};
+    // Acceleration fed to the blur spline: max(hull acceleration, comic launch, dash acceleration).
+    float accelDrive_{};
     glm::vec3 motionLastPos_{0.0f};
     glm::vec3 motionVelocity_{0.0f};
     bool hasMotionVelocity_{false};
@@ -136,6 +138,8 @@ private:
     float jumpBlend_{};    // eased 0..1 jump blur weight
     bool samplePlayerPose(float age, shared::TankPose& out) const;
     void drawJumpBlur(const game::PreviewFrame& frame, const glm::mat4& view, const glm::mat4& projection);
+    // Trickshot mega shell: faint copies trailing along its flight path.
+    void drawMegaShellBlur(const game::PreviewFrame& frame, const glm::mat4& view, const glm::mat4& projection);
     std::unique_ptr<Shader> shader_{};
     std::unique_ptr<Shader> transparentShader_{};
     std::unique_ptr<Shader> shadowBoxShader_{}; // [render:shadow]

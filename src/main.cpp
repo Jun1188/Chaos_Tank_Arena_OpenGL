@@ -34,7 +34,9 @@
 #include "render/PropDebris.h" // [render:props]
 #include "tmpBoxing/PreviewRenderer.h"
 #include "tmpBoxing/AssetPath.h"
-#include "game/SoundBank.h" // [game:audio] CC0 effects on XAudio2
+#include "game/SoundBank.h" // [game:audio] effects, engine loop and music on XAudio2
+#include "game/AmbientDust.h" // [game:dust] slow-falling motes that make the dash slow visible
+#include "game/DebugToolLauncher.h" // [game:debug] T opens the live editor
 
 namespace
 {
@@ -70,6 +72,8 @@ struct RuntimeState
     std::unordered_map<std::uint32_t, SmogCursor> smogCursors{}; // [game:smog] per-projectile trail cursor
     std::unordered_map<std::uint32_t, DeathSmogDebt> deathSmogDebt{}; // [game:smog] per dying enemy
     game::SoundBank sound{}; // [game:audio]
+    game::AmbientDust ambientDust{}; // [game:dust]
+    bool userPaused{false}; // [game:pause] P key: simulation and effects stop, HUD shows PAUSED
 
     glm::vec3 quarterAnchorPos{0.0f, 0.0f, 10.0f};
     float aimYaw{0.0f};
@@ -430,12 +434,15 @@ void updateFrameEffects(float rawDt)
 {
     auto& runtime = g_Runtime;
     auto& particles = runtime.particleFx.System();
-    const float scaledDt = rawDt * runtime.latestFrame.trickshot.timeScale;
+    const float fxDt = runtime.userPaused ? 0.0f : rawDt; // [game:pause]
+    const float scaledDt = fxDt * runtime.latestFrame.trickshot.timeScale;
     runtime.particleFx.Update(scaledDt);
     runtime.scorch.Update(scaledDt); // [render:scorch]
     runtime.propDebris.Update(scaledDt, [&scene = runtime.scene](const glm::vec3& p) { return scene.groundHeightAt(p); }); // [render:props]
-    runtime.cameraShake.advance(rawDt);
-    runtime.lensKickTime += rawDt;
+    runtime.cameraShake.advance(fxDt);
+    runtime.lensKickTime += fxDt;
+    // [game:audio] Trickshot slow also slows the sound (pitch), the music dips slightly.
+    runtime.sound.setTimeScale(runtime.latestFrame.trickshot.timeScale);
     // [game:audio] Sound cues from the fixed ticks, heard from the player's position.
     for (const game::SoundCue& soundCue : runtime.scene.consumeSoundCues())
         runtime.sound.play(soundCue, runtime.latestFrame.playerPos);
@@ -523,6 +530,21 @@ void updateFrameEffects(float rawDt)
     // [game:smog] Per-kind fog smoke trails replace render's timed shell smoke (same particle pool).
     emitSmogTrails(runtime);
     emitDeathSmog(runtime, scaledDt);
+    // [game:dust] Motes fall in world time (dash slow x trickshot slow): slowed, they hang in the air,
+    // and they read stronger the slower the world runs.
+    {
+        const game::PreviewFrame& frame = runtime.latestFrame;
+        const float worldScale = std::clamp(frame.trickshot.timeScale * frame.worldTimeScale, 0.0f, 1.0f);
+        runtime.ambientDust.update(fxDt * worldScale, frame.playerPos);
+        const float slow = 1.0f - worldScale;
+        const glm::vec4 moteColor{0.95f, 0.88f, 0.74f, 0.20f + 0.40f * slow};
+        for (const game::AmbientDust::Mote& mote : runtime.ambientDust.motes())
+            particles.AddBillboard(mote.position, mote.size * (1.0f + 0.7f * slow), moteColor, render::ParticleBlend::Alpha);
+    }
+    // [game:audio] Engine loop follows the player's speed and throttle.
+    runtime.sound.updateEngine(runtime.latestFrame.playerSpeedRatio, runtime.latestFrame.playerThrottle,
+        !runtime.userPaused && runtime.latestFrame.matchOutcome == shared::MatchOutcome::Playing
+            && runtime.latestFrame.playerHp > 0, rawDt);
     GLFWwindow* window = glfwGetCurrentContext();
     const bool debugDown = runtime.latestFrame.matchOutcome == shared::MatchOutcome::Playing
         && window && glfwGetKey(window, GLFW_KEY_F11) == GLFW_PRESS;
@@ -620,8 +642,12 @@ void presentArenaCamera(Camera& camera, float renderAlpha, float dt)
 
     const float zoomFov = runtime.scene.trickshot().config().subFovDeg;
     // Dash speed reads through a smooth lens widening rather than extra shake.
+    // Dash acceleration (charge build-up, Shift+Space shove) widens it further and adds a low rumble.
+    const float accelFeel = std::clamp(frame.playerAccelBlur, 0.0f, 1.0f);
     const float boostFovTarget = 8.0f * std::clamp(frame.boostRatio, 0.0f, 1.0f)
-        * std::clamp(runtime.smoothedMotionSpread * 1.4f, 0.0f, 1.0f);
+        * std::clamp(runtime.smoothedMotionSpread * 1.4f, 0.0f, 1.0f) + 9.0f * accelFeel;
+    if (accelFeel > 0.05f)
+        runtime.cameraShake.impulse(2.0f * accelFeel * dt, 0.0f);
     runtime.boostFov = glm::mix(runtime.boostFov, boostFovTarget, 1.0f - std::exp(-(boostFovTarget > runtime.boostFov ? 6.0f : 3.0f) * dt));
     // [render:camera] The lens narrows with easeOutExpo (fast in, soft stop) while the eye follows the spline.
     if (zoomRequested != runtime.zoomLensIn)
@@ -737,7 +763,7 @@ void Application::OnInit()
     g_Runtime.latestFrame = g_Runtime.scene.buildFrame(0.0f);
 
     std::println(
-        "[Controls] Enter: Start/Retry | Mouse: Camera & Aim | WASD: Aim-Relative Move | r: Align Hull | Shift+R / F5: Scene Reset | Shift: Boost | Hold RMB: Zoom+Slow -> LMB: Fire | Hold LMB >=1.2s: Charge Zoom | Space: Explosion Jump | Shift+Space: Enhanced Jump | T / F1: Debug Boxes Toggle | F2: QA | F3: QA-12 | ESC: Quit");
+        "[Controls] Enter: Start/Retry | Mouse: Camera & Aim | WASD: Aim-Relative Move | r: Align Hull | Shift+R / F5: Scene Reset | Shift: Boost | Hold RMB: Zoom+Slow -> LMB: Fire | Hold LMB >=1.2s: Charge Zoom | Space: Explosion Jump | Shift+Space: Enhanced Jump | P: Pause | T: Debug Boxes + Live Editor | F1: Debug Boxes Toggle | F2: QA | F3: QA-12 | ESC: Quit");
 }
 
 void Application::OnKeyEvent(int key, int action, int mods)
@@ -760,6 +786,27 @@ void Application::OnKeyEvent(int key, int action, int mods)
     // [render:shadow] F9: toggle shadows, F10: PCF kernel 1x1/3x3/5x5.
     if (render::MainLightShadow().HandleKey(key, action))
         return;
+
+    // [game:pause] P pauses or resumes a running match; the cursor is freed while paused.
+    if (key == GLFW_KEY_P && action == GLFW_PRESS)
+    {
+        if (g_Runtime.scene.matchOutcome() == shared::MatchOutcome::Playing)
+        {
+            g_Runtime.userPaused = !g_Runtime.userPaused;
+            g_Runtime.input.reset();
+            g_Runtime.pendingZoomDelta = glm::vec2{0.0f};
+            g_Runtime.waitForMouseSample = true;
+            glfwSetInputMode(m_Window, GLFW_CURSOR, g_Runtime.userPaused ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
+            std::println("[game] {}", g_Runtime.userPaused ? "paused" : "resumed");
+        }
+        return;
+    }
+    if (g_Runtime.userPaused)
+        return; // no game input while paused (ESC and the render toggles above still work)
+
+    // [game:debug] T also opens the live editor when the debug boxes are being turned on.
+    if (key == GLFW_KEY_T && action == GLFW_PRESS && !g_Runtime.latestFrame.debugOverlay)
+        game::launchLiveEditor(tmpBoxing::resolveRepoPath("ChaosTankArena.vcxproj").parent_path());
 
     if (key == GLFW_KEY_F2 && action == GLFW_PRESS)
     {
@@ -859,8 +906,13 @@ void serviceLiveEditor(float frameMs)
 
 void Application::Update()
 {
-    const float clampedRawDt = std::clamp(deltaTime, 0.0f, 0.1f);
-    const glm::vec2 rawMouseDelta = g_Runtime.input.consumeRawMouseDelta();
+    // [game:pause] While paused the game clock is 0: no ticks, no blur/trickshot timers, frozen effects.
+    if (g_Runtime.userPaused && g_Runtime.scene.matchOutcome() != shared::MatchOutcome::Playing)
+        g_Runtime.userPaused = false;
+    const float clampedRawDt = g_Runtime.userPaused ? 0.0f : std::clamp(deltaTime, 0.0f, 0.1f);
+    glm::vec2 rawMouseDelta = g_Runtime.input.consumeRawMouseDelta();
+    if (g_Runtime.userPaused)
+        rawMouseDelta = glm::vec2{0.0f};
     if (g_Runtime.scene.trickshot().isZoomActive())
         g_Runtime.scene.adjustZoomAim(rawMouseDelta);
     else if (g_Runtime.input.peekCommand().selectTargetRequested)
@@ -876,6 +928,8 @@ void Application::Update()
     float simDelta = deltaTime * game::liveTuning().sim.editorTimeScale;
     if (g_Runtime.livePaused)
         simDelta = g_Runtime.liveStepRequested ? game::kFixedDt / std::max(g_Runtime.scene.timeScale(), 1e-3f) : 0.0f;
+    if (g_Runtime.userPaused)
+        simDelta = 0.0f;
     g_Runtime.liveStepRequested = false;
     g_Runtime.frameTicks = 0;
     g_Runtime.timeManager.beginFrame(simDelta, g_Runtime.scene.timeScale());
@@ -913,7 +967,7 @@ void Application::Update()
         }
     }
 
-    const bool inCombat = g_Runtime.scene.matchOutcome() == shared::MatchOutcome::Playing;
+    const bool inCombat = g_Runtime.scene.matchOutcome() == shared::MatchOutcome::Playing && !g_Runtime.userPaused;
     if (inCombat != g_Runtime.mouseCaptured)
     {
         g_Runtime.mouseCaptured = inCombat;
@@ -972,7 +1026,7 @@ void Application::Update()
             g_Runtime.comicLight = {};
         }
     }
-    updateFrameEffects(clampedRawDt);
+    updateFrameEffects(std::clamp(deltaTime, 0.0f, 0.1f)); // pause is applied inside (fxDt)
     g_Runtime.scene.clearFrameHits();
 
     if (!m_Cameras.empty())
@@ -1073,6 +1127,8 @@ void Application::Render(const glm::mat4& viewMatrix, const glm::mat4& projectio
         const auto& frame = g_Runtime.latestFrame;
         g_Runtime.vignette.Draw(frame.zoomAlphaFade, frame.chargeProgress, frame.canHitEnemy,
             static_cast<int>(m_ScreenSize.x), static_cast<int>(m_ScreenSize.y));
-        g_Runtime.hud.draw(g_Runtime.latestFrame, g_Runtime.presentedView, g_Runtime.latestFrame.loop);
+        game::HudLoopState hudLoop = g_Runtime.latestFrame.loop;
+        hudLoop.paused = g_Runtime.userPaused; // [game:pause]
+        g_Runtime.hud.draw(g_Runtime.latestFrame, g_Runtime.presentedView, hudLoop);
     }
 }
