@@ -476,3 +476,10 @@ CLAUDE.md
 # Live editor runtime exchange
 live/
 /log/
+
+# Final report drafts (local only)
+/컴그_최종보고서*.docx
+
+# graphify outputs (local analysis cache)
+/graphify-out/
+/src/graphify-out/
