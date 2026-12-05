@@ -19,8 +19,8 @@ namespace game
 namespace
 {
 constexpr float kDashGaugeFillPerSec = 0.38f;  // seconds of boosting to charge a super jump: ~2.6
-constexpr float kTrickshotAimBlend = 0.35f;     // airborne trickshot: share of the shot turned toward the lock
-constexpr float kTrickshotHomingRate = 1.8f;   // rad/s gentle steering after that
+constexpr float kTrickshotAimBlend = 0.6f;      // airborne trickshot: share of the shot turned toward the lock
+constexpr float kTrickshotHomingRate = 3.2f;   // rad/s steering after that
 constexpr float kMegaShellDamage = 70.0f;
 constexpr float kMegaShellRadius = 11.0f;
 constexpr float kEnemyDashSlow = 0.7f;         // enemy time scale = 1 - this * dash amount (min 0.3)
@@ -1356,6 +1356,7 @@ void ArenaScene::launchExplosiveDash(const glm::vec3& aimForwardXZ)
     // Blast behind the hull, dust under it.
     effects_.push_back({shared::FXKind::Explosion, origin - aimForwardXZ * 1.4f + up * 0.4f, -aimForwardXZ, 1.3f, player_.id()});
     effects_.push_back({shared::FXKind::Landing, origin, up, 1.2f, player_.id()});
+    effects_.push_back({shared::FXKind::Takeoff, origin, glm::normalize(aimForwardXZ + up * 0.4f), 1.4f, player_.id()});
     explosionBursts_.push_back({origin - aimForwardXZ * 1.4f, 0.0f, 0.4f});
     cue(SoundId::Explosion, origin, 0.75f, 1.2f);
     cue(SoundId::DashWhoosh, origin, 1.0f);
